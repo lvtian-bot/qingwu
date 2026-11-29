@@ -10,3 +10,4 @@ build/node-runtime/
 Thumbs.db
 .zcode/
 .trae/
+/.codex-attachments/
