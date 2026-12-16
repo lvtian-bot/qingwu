@@ -1,5 +1,5 @@
 /**
- * 界面消费的 dsh 0.2.2 wire 视图，不是完整上游协议。
+ * 界面消费的 dsh 0.3.0 wire 视图，不是完整上游协议。
  * 可选字段保留界面对缺失能力的容错语义；动态事件 data 与投影值仍须按消费处检查。
  * tests/contract-installed-dsh.test.cjs 使用已安装引擎的公开 controller /remote、
  * /types 出口检查端点参数名和关键返回形状。gateway 内部帧没有公开类型出口，
@@ -19,7 +19,7 @@ export const Endpoints = {
   sessionPage: 'session/page',
   sessionFollow: 'session/follow',
   sessionProjections: 'session/projections',
-  sessionModelCatalog: 'session/modelCatalog',
+  modelsCatalog: 'models/catalog',
   sessionSelectModel: 'session/selectModel',
   sessionRename: 'session/rename',
   sessionFork: 'session/fork',
@@ -214,7 +214,7 @@ export interface ModelProviderGroup {
   models: ModelCatalogModel[];
 }
 
-/** session/modelCatalog 返回：provider 分组 + 未配置会话时的默认选择。 */
+/** models/catalog 返回：provider 分组 + 未配置会话时的默认选择。 */
 export interface ModelCatalog {
   default?: ModelSelection;
   routableProviders?: string[];

@@ -24,12 +24,13 @@ function fixture(t, patch, bundles = ["@deepseek-ai/dsh-base", "@deepseek-ai/dsh
   });
   const harness = new HarnessManager({ host: "127.0.0.1", port: 3080 });
   const installAnchor = require.resolve("@deepseek-ai/dsh/package.json");
-  function composed() {
+  function composed(overlayPaths = []) {
     const profile = loadProfileDirectory("test", dir, installAnchor);
     assert.deepEqual(profile.skippedBundles, [], "所有随包 bundle 必须可正常解析");
     return composeEntries([readProfilePatches("test", {
-      name: "qingwu", dir, home, patchPath: path.join(dir, "cordis.patch.yml"),
-      installAnchor, cwd: process.cwd(), startedBundles: [], overlays: [], telemetryDisabledEnv: undefined,
+      name: profile.name, dir: profile.dir, home, patchPath: profile.patchPath,
+      installAnchor, cwd: process.cwd(), startedBundles: profile.layers.map((layer) => layer.packageName),
+      overlayPaths, telemetryDisabledEnv: "1",
     }, profile)]);
   }
   return { home, dir, harness, composed, patch: path.join(dir, "cordis.patch.yml") };
@@ -91,6 +92,20 @@ test("更高优先级的 Harness home 配置依旧生效", async (t) => {
   assert.equal(find(f.composed(), "web").config.searchProvider, "perplexity");
 });
 
+test("启动补丁按命令行顺序覆盖 home 层，不写回已有搜索选择", async (t) => {
+  const patch = "- id: web\n  config: { searchProvider: exa, fetchProvider: http }\n";
+  const f = fixture(t, patch);
+  await f.harness.ensureQingwuProfile();
+  const overlays = ["home", "first", "last"].map((provider, index) => {
+    const file = path.join(f.home, index ? `${provider}.yml` : "cordis.patch.yml");
+    fs.writeFileSync(file, `- id: web\n  config: { searchProvider: ${provider}, fetchProvider: http }\n`);
+    return file;
+  });
+  assert.equal(find(f.composed(overlays.slice(1)), "web").config.searchProvider, "last");
+  assert.equal(find(f.composed(), "web").config.searchProvider, "home");
+  assert.equal(fs.readFileSync(f.patch, "utf8"), patch);
+});
+
 test("仅设置搜索提供方的用户补丁按 dsh 整段替换语义保留，不注入抓取配置", async (t) => {
   const patch = "- id: web\n  config: { searchProvider: exa }\n";
   const f = fixture(t, patch);
@@ -117,14 +132,11 @@ test("配置清单损坏时停止初始化，不覆盖原文件或用户补丁",
   assert.equal(fs.readFileSync(f.patch, "utf8"), "[]\n");
 });
 
-test("应用默认层以 insert 装载 Exa 搜索插件，组合清单包含该行", async (t) => {
+test("应用默认层不再加载 Exa 插件，保留 DeepSeek 搜索与抓取", async (t) => {
   const f = fixture(t);
   await f.harness.ensureQingwuProfile();
   const entries = f.composed();
-  const exa = find(entries, "web-search-exa");
-  assert.ok(exa, "Exa 插件行必须经顶层 insert 进入组合清单，无 insert 的条目会被跳过");
-  assert.equal(exa.name, "@deepseek-ai/dsh-web-search-exa");
-  assert.equal(exa.config, undefined, "不携带 config，密钥经用户环境层供给");
+  assert.equal(find(entries, "web-search-exa"), undefined);
   const web = find(entries, "web");
   assert.equal(web.config.searchProvider, "deepseek-search-api");
   assert.equal(web.config.fetchProvider, "deepseek-fetch-api");

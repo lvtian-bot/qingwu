@@ -177,19 +177,16 @@ export const settings = {
     save: "保存配置",
     saving: "正在保存…",
     savedSuccess: "联网搜索配置已保存",
-    exaSavedRestart: "Exa 密钥已保存，重启应用后生效。",
     saveFailed: "保存失败，请检查当前配置后重试；已保存的部分将保留。",
     loadFailed: "读取联网搜索配置失败，请重新打开设置或恢复连接后重试。",
     readOnly: "当前运行环境设置处于只读模式，不可修改",
     invalidLimit: "请输入正整数；搜索支持 1–50 条结果。",
     keyRequired: "请填写独立搜索密钥，或选择沿用 DeepSeek 模型密钥。",
-    exaKeyConflict: "模型密钥引用与 Exa 冲突，无法保存 Exa 密钥；请先调整模型密钥配置。",
     externalDesc: "当前使用其他搜索配置，已保留原设置。选择 DeepSeek 服务后可在此配置。",
     provider: {
       label: "搜索服务",
       desc: "使用 dsh 提供的搜索和网页抓取能力。",
       api: "DeepSeek 新版搜索（默认）",
-      exa: "Exa 搜索",
       external: "保留当前配置",
     },
     keySource: {
@@ -204,8 +201,6 @@ export const settings = {
       unconfiguredDesc: "未检测到 API 密钥。已登录 DeepSeek 账号的会话可使用账号鉴权；其他会话请配置模型密钥或独立搜索密钥。",
       placeholderConfigured: "留空则保持当前密钥",
       placeholderUnconfigured: "输入 DeepSeek API Key",
-      placeholderExaUnconfigured: "输入 Exa API Key",
-      exaUnconfiguredDesc: "未配置 Exa 密钥。可在 Exa 官网创建 API Key 后填入，密钥只用于 Exa 搜索。",
       statusErrorDesc: "无法确认凭据状态，密钥编辑已禁用",
     },
     limit: {

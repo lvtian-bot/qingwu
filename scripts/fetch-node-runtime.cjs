@@ -10,7 +10,7 @@
  * 换成控制台子系统的 node.exe 启动引擎后，整棵树都继承主进程那个隐藏控制台
  * （见 docs/技术架构.md「引擎运行方式」）。
  *
- * 版本固定为与 Electron 内置 Node 相同的版本，避免双运行时行为漂移；
+ * 版本固定为与 Electron 内置 Node 同一 LTS 分支，避免双运行时行为漂移；
  * 下载后按官方 SHASUMS256.txt 校验，解出 node.exe 到 build/node-runtime/
  * （该目录不入库，由 npm run runtime:node 或打包前钩子生成）。
  */
@@ -20,8 +20,8 @@ const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 
-/** 与 Electron 43.4.1 内置的 Node 版本对齐；升级 Electron 时同步更新这里。 */
-const NODE_VERSION = '24.18.1';
+/** Electron 45.7.0 内置 24.23.0；独立运行时跟随同一 LTS 分支的安全补丁。 */
+const NODE_VERSION = '24.24.0';
 const PLATFORM = 'win-x64';
 const DIST_BASE = `https://nodejs.org/dist/v${NODE_VERSION}`;
 const ZIP_NAME = `node-v${NODE_VERSION}-${PLATFORM}.zip`;

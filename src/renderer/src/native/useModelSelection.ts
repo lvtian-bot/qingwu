@@ -49,7 +49,7 @@ export function useModelSelection({
   // 模型目录与界面生命周期解耦，失败静默降级（选择器显示目录不可用）
   const refreshModelCatalog = useCallback(async () => {
     try {
-      setModelCatalog(await rpc<ModelCatalog>(Endpoints.sessionModelCatalog, {}));
+      setModelCatalog(await rpc<ModelCatalog>(Endpoints.modelsCatalog, {}));
     } catch {
       // 刷新失败保留现有目录；首次加载失败时维持空目录兜底
     }

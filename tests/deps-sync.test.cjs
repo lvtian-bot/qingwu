@@ -225,7 +225,7 @@ test('v1 老格式 lock（无 packages 结构）明确报不可用而非全量�
 });
 
 // file: 本地目录依赖：npm 在 lock 未变时跳过重拷贝，副本内容陈旧只有
-// 内容比对能发现（曾因 @qingwu/dsh-profile 缺少 Exa 插件配置致测试失败）。
+// 内容比对能发现。
 function makeFileDepProject() {
   const dir = makeProject({
     deps: { '@qingwu/dsh-profile': 'file:packages/dsh-profile' },
@@ -257,10 +257,10 @@ test('file: 依赖副本与源目录内容一致时通过', () => {
   assert.deepEqual(mismatches, []);
 });
 
-test('file: 依赖副本内容陈旧时报告内容不同（Exa 配置缺失的事故形态）', () => {
+test('file: 依赖副本内容陈旧时报告内容不同', () => {
   const f = makeFileDepProject();
   f.writeSource('package.json', PROFILE_PKG);
-  f.writeSource('cordis.patch.yml', '- insert:\n  - id: web-search-exa\n');
+  f.writeSource('cordis.patch.yml', '- id: web\n  config: { searchProvider: deepseek-search-api }\n');
   f.writeCopy('cordis.patch.yml', '[]\n');
   const { mismatches } = collectMismatches(f.dir);
   assert.deepEqual(mismatches, [

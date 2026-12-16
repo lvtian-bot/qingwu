@@ -1,6 +1,6 @@
 import type { SettingsDescribeValue, SettingsNamespaceView, SettingsPathOp } from "./protocol";
 
-export type SearchService = "api" | "exa";
+export type SearchService = "api";
 export type SearchMode = SearchService | "external";
 export type SearchKeySource = "model" | "independent";
 export interface SearchDraft {
@@ -8,23 +8,15 @@ export interface SearchDraft {
   keySource: SearchKeySource;
   apiKeyDraft: string;
 }
-/** 仅映射 dsh 的提供方和字段，不实现搜索、凭据或配置持久化。
- * Exa 插件未声明运行时可修改字段（无 volatile 契约），设置接口不暴露其命名空间，
- * 因此 Exa 只做服务切换与独立密钥，不写插件配置；条数等使用插件默认值。 */
+/** 仅映射 dsh 的提供方和字段，不实现搜索、凭据或配置持久化。 */
 export const SEARCH_SERVICES = {
   api: {
     ns: "web-deepseek-api", search: "deepseek-search-api", fetch: "deepseek-fetch-api",
     limitField: "count", defaultLimit: 10, maxLimit: 50,
-    keySourceSelectable: true,
     independentRef: "QINGWU_DEEPSEEK_SEARCH_API_KEY",
   },
-  exa: {
-    search: "exa", fetch: "http",
-    keySourceSelectable: false,
-    keyRef: "EXA_API_KEY",
-  },
 } as const;
-export const SEARCH_SERVICES_LIST = ["api", "exa"] as const;
+export const SEARCH_SERVICES_LIST = ["api"] as const;
 /** 已下线的旧版搜索提供方配对（dsh-base 默认组合）；自动迁移仅识别这一完整组合，
  * 搭配自定义抓取服务的配置不属于旧版默认，按外部配置保留，不自动改写。 */
 export const LEGACY_SEARCH_PROVIDER = "deepseek-official";
@@ -56,7 +48,6 @@ export function selectedMode(snapshot: SettingsDescribeValue): SearchMode {
 }
 export function draftFrom(snapshot: SettingsDescribeValue, service: SearchService): SearchDraft {
   const config = SEARCH_SERVICES[service];
-  if (!("ns" in config)) return { limit: "", keySource: "independent", apiKeyDraft: "" };
   const ns = namespace(snapshot, config.ns);
   const value = section(ns);
   const independent = hasLiteralKey(ns) || searchKeyRef(ns) !== modelKeyRef(snapshot);
@@ -68,7 +59,6 @@ export function draftFrom(snapshot: SettingsDescribeValue, service: SearchServic
 }
 export function targetKeyRef(snapshot: SettingsDescribeValue | null, service: SearchService, source: SearchKeySource): string {
   const config = SEARCH_SERVICES[service];
-  if ("keyRef" in config) return config.keyRef;
   if (source === "model") return modelKeyRef(snapshot);
   const shared = modelKeyRef(snapshot);
   const current = searchKeyRef(namespace(snapshot, config.ns));
@@ -93,7 +83,6 @@ export function validateDraft(draft: SearchDraft): "invalidLimit" | null {
 }
 export function configOps(snapshot: SettingsDescribeValue, service: SearchService, draft: SearchDraft): SettingsPathOp[] {
   const config = SEARCH_SERVICES[service];
-  if (!("ns" in config)) return [];
   const baseline = draftFrom(snapshot, service);
   const keyChange = draft.keySource === "independent" && Boolean(draft.apiKeyDraft.trim());
   const ops: SettingsPathOp[] = [];
