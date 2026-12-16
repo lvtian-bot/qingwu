@@ -24,12 +24,13 @@ function fixture(t, patch, bundles = ["@deepseek-ai/dsh-base", "@deepseek-ai/dsh
   });
   const harness = new HarnessManager({ host: "127.0.0.1", port: 3080 });
   const installAnchor = require.resolve("@deepseek-ai/dsh/package.json");
-  function composed() {
+  function composed(overlayPaths = []) {
     const profile = loadProfileDirectory("test", dir, installAnchor);
     assert.deepEqual(profile.skippedBundles, [], "所有随包 bundle 必须可正常解析");
     return composeEntries([readProfilePatches("test", {
-      name: "qingwu", dir, home, patchPath: path.join(dir, "cordis.patch.yml"),
-      installAnchor, cwd: process.cwd(), startedBundles: [], overlays: [], telemetryDisabledEnv: undefined,
+      name: profile.name, dir: profile.dir, home, patchPath: profile.patchPath,
+      installAnchor, cwd: process.cwd(), startedBundles: profile.layers.map((layer) => layer.packageName),
+      overlayPaths, telemetryDisabledEnv: "1",
     }, profile)]);
   }
   return { home, dir, harness, composed, patch: path.join(dir, "cordis.patch.yml") };
@@ -89,6 +90,20 @@ test("更高优先级的 Harness home 配置依旧生效", async (t) => {
   fs.writeFileSync(path.join(f.home, "cordis.patch.yml"), "- id: web\n  config: { searchProvider: perplexity, fetchProvider: http }\n");
   await f.harness.ensureQingwuProfile();
   assert.equal(find(f.composed(), "web").config.searchProvider, "perplexity");
+});
+
+test("启动补丁按命令行顺序覆盖 home 层，不写回已有搜索选择", async (t) => {
+  const patch = "- id: web\n  config: { searchProvider: exa, fetchProvider: http }\n";
+  const f = fixture(t, patch);
+  await f.harness.ensureQingwuProfile();
+  const overlays = ["home", "first", "last"].map((provider, index) => {
+    const file = path.join(f.home, index ? `${provider}.yml` : "cordis.patch.yml");
+    fs.writeFileSync(file, `- id: web\n  config: { searchProvider: ${provider}, fetchProvider: http }\n`);
+    return file;
+  });
+  assert.equal(find(f.composed(overlays.slice(1)), "web").config.searchProvider, "last");
+  assert.equal(find(f.composed(), "web").config.searchProvider, "home");
+  assert.equal(fs.readFileSync(f.patch, "utf8"), patch);
 });
 
 test("仅设置搜索提供方的用户补丁按 dsh 整段替换语义保留，不注入抓取配置", async (t) => {
