@@ -20,8 +20,7 @@
 //    不纳入（本项目未使用）；v1 老格式或损坏的 lock（无 packages 结构）
 //    明确报不可用。
 // 4. file: 本地目录依赖（@qingwu/dsh-profile）按内容双向核对副本与源
-//    目录：npm 在 lock 未变时跳过重拷贝这类依赖，副本内容陈旧（曾因
-//    缺少 Exa 插件配置致契约测试失败）只有内容比对能发现。比对以 npm
+//    目录：npm 在 lock 未变时跳过重拷贝这类依赖，副本内容陈旧（如默认搜索配置发生变化）只有内容比对能发现。比对以 npm
 //    打包语义为准：源侧先剔除 npm 永不打包的 .git、node_modules、
 //    .DS_Store，声明 files 白名单时只要求白名单命中项与 npm 恒包含项
 //    （package.json、README、LICENSE）进副本——不在打包范围的源文件

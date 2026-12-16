@@ -28,7 +28,6 @@ import {
 import { renderDocumentPreview } from "./document-preview";
 import { exportSessionArchive } from "./session-export";
 import { setupApplicationDiagnostics } from "./diagnostics";
-import { setExaSearchKey } from "./user-env";
 import { getUserInstructions, saveUserInstructions } from "./user-instructions";
 import { listLocalSkills, openUserSkillsFolder } from "./skills";
 import type { WorkspaceRef } from "./skills";
@@ -183,9 +182,6 @@ if (!gotTheLock) {
       const result = await dshBridge.call(endpoint, payload);
       return result;
     },
-  );
-  ipcMain.handle("exa-key:set", (_event, { value }: { value: string }) =>
-    setExaSearchKey(value),
   );
   ipcMain.handle(
     "skills:listLocal",

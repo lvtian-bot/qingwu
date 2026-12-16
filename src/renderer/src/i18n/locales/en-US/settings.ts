@@ -178,19 +178,16 @@ export const settings: typeof zhSettings = {
     save: "Save settings",
     saving: "Saving…",
     savedSuccess: "Web search settings saved",
-    exaSavedRestart: "Exa key saved. Restart the app to apply it.",
     saveFailed: "Saving failed. Check the current settings and retry; any saved changes are retained.",
     loadFailed: "Unable to load search settings. Reopen settings or reconnect and retry.",
     readOnly: "Settings are currently read-only.",
     invalidLimit: "Enter a positive integer; search supports 1–50 results.",
     keyRequired: "Enter a separate search key or use the DeepSeek model key.",
-    exaKeyConflict: "The model key reference conflicts with Exa; adjust the model key configuration before saving an Exa key.",
     externalDesc: "Your existing search configuration is retained. Select a DeepSeek service to configure it here.",
     provider: {
       label: "Search service",
       desc: "Use search and page fetch provided by dsh.",
       api: "DeepSeek new search (default)",
-      exa: "Exa search",
       external: "Keep current configuration",
     },
     keySource: {
@@ -205,8 +202,6 @@ export const settings: typeof zhSettings = {
       unconfiguredDesc: "No API key detected. Signed-in DeepSeek sessions can use account authentication; other sessions need a model key or a separate search key.",
       placeholderConfigured: "Leave empty to keep current key",
       placeholderUnconfigured: "Enter DeepSeek API key",
-      placeholderExaUnconfigured: "Enter Exa API key",
-      exaUnconfiguredDesc: "No Exa key configured. Create an API key on the Exa website and paste it here; it is only used for Exa search.",
       statusErrorDesc: "Credential status is unknown; key editing is disabled.",
     },
     limit: {

@@ -12,14 +12,9 @@ import {
 interface CredentialState extends Partial<CredentialInfo> { known: boolean }
 export interface WebSearchSettingsOptions { onRefreshCredentials?: () => void }
 const emptyDraft = (): SearchDraft => ({ limit: "", keySource: "model", apiKeyDraft: "" });
-const emptyDrafts = (): Record<SearchService, SearchDraft> => ({ api: emptyDraft(), exa: emptyDraft() });
-/** 本次界面会话内已写入 Exa 密钥且引擎尚未重启：后续保存成功仍提示"重启生效"，
- * 覆盖密钥已写入但服务切换失败后的重试。应用重启（引擎随之重启）后自然清零。 */
-let exaKeyWritten = false;
-/** 服务是否具备引擎设置命名空间；Exa 无运行时配置面，只参与切换与凭据。 */
+const emptyDrafts = (): Record<SearchService, SearchDraft> => ({ api: emptyDraft() });
 function serviceNamespace(snapshot: SettingsDescribeValue | null, service: SearchService) {
-  const config = SEARCH_SERVICES[service];
-  return "ns" in config ? namespace(snapshot, config.ns) : undefined;
+  return namespace(snapshot, SEARCH_SERVICES[service].ns);
 }
 
 export function useWebSearchSettings(options?: WebSearchSettingsOptions) {
@@ -154,7 +149,7 @@ export function useWebSearchSettings(options?: WebSearchSettingsOptions) {
   const baseline = snapshot.current && mode !== "external" ? draftFrom(snapshot.current, mode) : emptyDraft();
   const literalRetained = hasLiteralKey(currentNamespace) && draft.keySource === baseline.keySource && !draft.apiKeyDraft.trim();
   const needsBinding = Boolean(currentNamespace && (searchKeyRef(currentNamespace) !== activeRef || hasLiteralKey(currentNamespace)));
-  const formAvailable = mode === "exa" || Boolean(currentNamespace);
+  const formAvailable = Boolean(currentNamespace);
 
   const save = async () => {
     if (savingRef.current) return;
@@ -164,14 +159,11 @@ export function useWebSearchSettings(options?: WebSearchSettingsOptions) {
     const targetMode = modeRef.current;
     if (!loaded || !current || targetMode === "external") return;
     const targetNs = serviceNamespace(current, targetMode);
-    if (targetMode !== "exa" && !targetNs) return;
+    if (!targetNs) return;
     const selectedDraft = draftsRef.current[targetMode];
     const invalid = validateDraft(selectedDraft);
     if (invalid) { setError(translation.current("settings.webSearch." + invalid)); return; }
     const keyChange = selectedDraft.keySource === "independent" && Boolean(selectedDraft.apiKeyDraft.trim());
-    if (targetMode === "exa" && keyChange && modelKeyRef(current) === SEARCH_SERVICES.exa.keyRef) {
-      setError(translation.current("settings.webSearch.exaKeyConflict")); return;
-    }
     const ops = configOps(current, targetMode, selectedDraft);
     const selectOps = selectionOps(current, targetMode);
     if (!current.writable && (ops.length || selectOps.length)) {
@@ -179,14 +171,11 @@ export function useWebSearchSettings(options?: WebSearchSettingsOptions) {
     }
     const ref = targetKeyRef(current, targetMode, selectedDraft.keySource);
     const literalKept = hasLiteralKey(targetNs) && !ops.some((op) => op.path[0] === "apiKey");
-    // Exa 的已配置状态以本地写入为准：引擎凭据查询读启动快照，看不到运行期写入。
-    const keyReady = keyChange || credentials[ref]?.configured
-      || (targetMode === "exa" && exaKeyWritten);
+    const keyReady = keyChange || credentials[ref]?.configured;
     if (selectedDraft.keySource === "independent" && !literalKept && !keyReady) {
       setError(translation.current("settings.webSearch.keyRequired")); return;
     }
-    // 引擎凭据库的可写性只约束凭据库写入；Exa 走主进程用户环境层，不依赖该状态。
-    if (keyChange && targetMode !== "exa" && (!credentials[ref]?.known || credentials[ref]?.writable !== true)) {
+    if (keyChange && (!credentials[ref]?.known || credentials[ref]?.writable !== true)) {
       setError(translation.current("settings.webSearch.apiKey.statusErrorDesc")); return;
     }
     savingRef.current = true;
@@ -194,32 +183,21 @@ export function useWebSearchSettings(options?: WebSearchSettingsOptions) {
     let serviceSaved = false;
     try {
       if (keyChange) {
-        if (targetMode === "exa") {
-          // Exa 插件只读启动环境、不接凭据体系；密钥由主进程写入用户环境层
-          // （$DSH_HOME/.env）。写成功即已持久化，不向运行中的引擎确认——引擎的
-          // 凭据查询读启动时快照，运行期写入它永远看不到，重启后才可见。
-          await window.qingwu.setExaSearchKey(selectedDraft.apiKeyDraft.trim());
-          exaKeyWritten = true;
-        } else {
-          await rpc(Endpoints.credentialsSet, { ref, value: selectedDraft.apiKeyDraft.trim() });
-          const verified = await rpc<Record<string, CredentialInfo>>(Endpoints.credentialsDescribe, { refs: [ref] });
-          if (!verified?.[ref]?.configured) throw new Error("凭据未保存");
-        }
+        await rpc(Endpoints.credentialsSet, { ref, value: selectedDraft.apiKeyDraft.trim() });
+        const verified = await rpc<Record<string, CredentialInfo>>(Endpoints.credentialsDescribe, { refs: [ref] });
+        if (!verified?.[ref]?.configured) throw new Error("凭据未保存");
         publishDrafts({ ...draftsRef.current, [targetMode]: { ...draftsRef.current[targetMode], apiKeyDraft: "" } });
         callbacks.current?.onRefreshCredentials?.();
       }
       // 与 dsh 官方一致：目标服务设置先落盘，最后才启用它。
-      if (ops.length && targetNs) {
+      if (ops.length) {
         await rpc(Endpoints.settingsMutate, { ns: targetNs.ns, ops, expectedRevision: targetNs.revision });
         serviceSaved = true;
       }
       if (selectOps.length) await rpc(Endpoints.settingsMutate, {
         ns: "web", ops: selectOps, expectedRevision: namespace(current, "web")!.revision,
       });
-      if (await load(targetMode) && alive.current) setMessage(translation.current(
-        targetMode === "exa" && (keyChange || exaKeyWritten)
-          ? "settings.webSearch.exaSavedRestart" : "settings.webSearch.savedSuccess",
-      ));
+      if (await load(targetMode) && alive.current) setMessage(translation.current("settings.webSearch.savedSuccess"));
     } catch {
       // 错误原文可能含凭据，不放进界面或日志。回读快照供重试，保留未保存草稿。
       await load(serviceSaved ? targetMode : undefined);
@@ -232,15 +210,12 @@ export function useWebSearchSettings(options?: WebSearchSettingsOptions) {
 
   return {
     mode, changeMode, ...draft, edit, loaded, saving, writable, formAvailable,
-    availableModes: SEARCH_SERVICES_LIST.filter((service) => service === "exa" || namespace(snapshot.current, SEARCH_SERVICES[service].ns)),
+    availableModes: SEARCH_SERVICES_LIST.filter((service) => serviceNamespace(snapshot.current, service)),
     hasExternalConfiguration: Boolean(snapshot.current && selectedMode(snapshot.current) === "external"),
     externalProvider: String(section(namespace(snapshot.current, "web")).searchProvider ?? ""),
-    // Exa 的密钥写入走主进程用户环境层，不依赖运行中引擎的凭据观察；
-    // 写入成功后界面按本地状态显示已配置，重启后与引擎快照自然一致。
-    hasKey: Boolean(literalRetained || credential?.configured || (mode === "exa" && exaKeyWritten)),
-    keyStatusKnown: Boolean(literalRetained || credential?.known || mode === "exa"),
-    keyWritable: mode === "exa" ? true
-      : Boolean(credential?.known && credential.writable && (writable || !needsBinding)),
+    hasKey: Boolean(literalRetained || credential?.configured),
+    keyStatusKnown: Boolean(literalRetained || credential?.known),
+    keyWritable: Boolean(credential?.known && credential.writable && (writable || !needsBinding)),
     message, error: error ?? loadError, save, refresh: load, refreshCredentials,
   };
 }

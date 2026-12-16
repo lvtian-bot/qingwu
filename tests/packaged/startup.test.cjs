@@ -66,7 +66,12 @@ test("Windows 打包引擎可避开旧端口，并通过桌面通信桥提供 De
   const settings = await bridge.call("settings/describe", {});
   assert.ok(settings.ok, "引擎未返回设置");
   const namespaces = settings.value.namespaces.map(({ ns }) => ns);
-  for (const name of ["llm-deepseek", "llm-deepseek-account"]) {
-    assert.ok(namespaces.includes(name), `DeepSeek 模型设置未加载：${name}`);
+  for (const name of ["llm-deepseek", "llm-deepseek-account", "web", "web-deepseek-api"]) {
+    assert.ok(namespaces.includes(name), `引擎设置未加载：${name}`);
   }
+  const web = settings.value.namespaces.find(({ ns }) => ns === "web").value;
+  assert.equal(web.searchProvider, "deepseek-search-api");
+  assert.equal(web.fetchProvider, "deepseek-fetch-api");
+  const catalog = await bridge.call("models/catalog", {});
+  assert.ok(catalog.ok && Array.isArray(catalog.value.groups), "模型目录不可用");
 });

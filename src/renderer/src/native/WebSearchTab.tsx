@@ -11,9 +11,8 @@ export function WebSearchTab({ controller: c }: { controller: WebSearchSettingsC
   const disabled = busy || !c.writable;
   const config = c.mode === "external" ? undefined : SEARCH_SERVICES[c.mode];
   const keyDesc = !c.keyStatusKnown ? "statusErrorDesc"
-    : c.hasKey ? "configuredDesc" : c.mode === "exa" ? "exaUnconfiguredDesc" : "unconfiguredDesc";
-  const keyPlaceholder = c.hasKey ? "placeholderConfigured"
-    : c.mode === "exa" ? "placeholderExaUnconfigured" : "placeholderUnconfigured";
+    : c.hasKey ? "configuredDesc" : "unconfiguredDesc";
+  const keyPlaceholder = c.hasKey ? "placeholderConfigured" : "placeholderUnconfigured";
   return (
     <>
       <div className="native-settings-panel-header">
@@ -31,13 +30,13 @@ export function WebSearchTab({ controller: c }: { controller: WebSearchSettingsC
           </select>
         </SettingsRow>
         {config ? <>
-          {config.keySourceSelectable && <SettingsRow label={t("settings.webSearch.keySource.label")} desc={t("settings.webSearch.keySource.desc")}>
+          <SettingsRow label={t("settings.webSearch.keySource.label")} desc={t("settings.webSearch.keySource.desc")}>
             <select className="native-settings-select" value={c.keySource} disabled={disabled}
               onChange={(e) => c.edit("keySource", e.target.value as SearchKeySource)}>
               <option value="model">{t("settings.webSearch.keySource.model")}</option>
               <option value="independent">{t("settings.webSearch.keySource.independent")}</option>
             </select>
-          </SettingsRow>}
+          </SettingsRow>
           <SettingsRow label={t("settings.webSearch.apiKey.label")} desc={t("settings.webSearch.apiKey." + keyDesc)}>
             {c.keySource === "independent" ? <div className="native-key-input-wrapper">
               <input type={showKey ? "text" : "password"} className="native-settings-input"
@@ -47,11 +46,11 @@ export function WebSearchTab({ controller: c }: { controller: WebSearchSettingsC
               <KeyVisibilityToggle visible={showKey} onToggle={() => setShowKey(!showKey)} />
             </div> : <span>{t("settings.webSearch.keySource.model")}</span>}
           </SettingsRow>
-          {"limitField" in config && <SettingsRow label={t("settings.webSearch.limit.countLabel")} desc={t("settings.webSearch.limit.countDesc")}>
+          <SettingsRow label={t("settings.webSearch.limit.countLabel")} desc={t("settings.webSearch.limit.countDesc")}>
             <input type="number" className="native-settings-input" disabled={disabled} style={{ width: "90px" }}
               min={1} max={config.maxLimit} placeholder={String(config.defaultLimit)}
               value={c.limit} onChange={(e) => c.edit("limit", e.target.value)} />
-          </SettingsRow>}
+          </SettingsRow>
         </> : c.loaded && <div className="native-settings-alert">{t("settings.webSearch.externalDesc")}</div>}
       </div>
       <div style={{ display: "flex", justifyContent: "flex-end", marginTop: "16px" }}>
