@@ -20,7 +20,7 @@ const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 
-/** Electron 45.7.0 内置 24.23.0；独立运行时跟随同一 LTS 分支的安全补丁。 */
+/** Electron 45.8.2 内置 24.24.0；独立运行时跟随同一 LTS 分支的安全补丁。 */
 const NODE_VERSION = '24.24.0';
 const PLATFORM = 'win-x64';
 const DIST_BASE = `https://nodejs.org/dist/v${NODE_VERSION}`;
