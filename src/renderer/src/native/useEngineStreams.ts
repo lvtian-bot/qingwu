@@ -15,6 +15,7 @@ import {
   foldQueue,
   foldTodos,
   foldUserRpcIds,
+  isInbox,
   lastTurnStartTime,
   type LocalCommandEntry,
   type QueuedItem,
@@ -22,17 +23,14 @@ import {
 } from "./events";
 import type {
   ApprovalRequestPayload,
-  AssistantBlockDelta,
-  AssistantChunkEventData,
   CommandDescriptor,
+  InboxState,
   RemoteEventFrame,
   SessionEvent,
   SessionFollowFrame,
-  SessionHistoryRecord,
   SessionProjectionsSnapshot,
   SessionSummary,
   SkillDescriptor,
-  SkillListResult,
   TodoEntry,
   UserQuestionsRequestPayload,
   WorkspaceFollowFrame,
@@ -141,7 +139,7 @@ export function useEngineStreams({
    * 折叠行的摘取哪一行、要不要扫光（对齐官方「推理块是否仍是流式尾巴」的判据）。
    */
   const [reasoningActive, setReasoningActive] = useState(false);
-  /** 引擎 inbox 里的待发送队列（排队中／插话中），由 agent/inbox/spliced 折出。 */
+  /** 引擎 inbox 里的待发送队列（排队中／插话中），由快照和 agent/inbox/spliced 增量恢复。 */
   const [queue, setQueue] = useState<QueuedItem[]>([]);
   /** 本地乐观回显：提交当帧即显示，宿主落库或入队后退休。 */
   const [echoes, setEchoes] = useState<QueuedItem[]>([]);
@@ -165,12 +163,13 @@ export function useEngineStreams({
   /** 「加载更早」一页在途（按钮禁用并显示加载中，对齐官方 loadingOlder）。 */
   const [loadingOlderHistory, setLoadingOlderHistory] = useState(false);
   /** 当前会话可用的宿主斜杠命令列表。 */
-  const [hostCommands, setHostCommands] = useState<CommandDescriptor[]>([]);
+  const [hostCommands, setHostCommands] = useState<readonly CommandDescriptor[]>([]);
   /** 当前会话可用的技能列表。 */
-  const [skills, setSkills] = useState<SkillDescriptor[]>([]);
+  const [skills, setSkills] = useState<readonly SkillDescriptor[]>([]);
 
   /** 当前会话事件窗口（快照 + 增量），投影数据源。 */
   const eventsRef = useRef<SessionEvent[]>([]);
+  const inboxRef = useRef<{ inbox: InboxState; cursor: number } | undefined>(undefined);
   /** follow 开场帧 cursor：session/page 的 throughSeq（含）日志切点，随每代快照更新。 */
   const historyThroughSeqRef = useRef(0);
   const sessionStreamRef = useRef<string | null>(null);
@@ -187,13 +186,13 @@ export function useEngineStreams({
     const generation = ++refreshGenerationRef.current;
     try {
       const [listValue, projections] = await Promise.all([
-        rpc<{ items: SessionSummary[] }>(Endpoints.sessionList, {
+        rpc(Endpoints.sessionList, {
           _request: {},
         }),
         // 列表摘要不含上下文占用/构成，当前会话另读一次完整投影；
         // 读失败只是不显示占用环，不能影响会话列表刷新本身。
         sessionId
-          ? rpc<SessionProjectionsSnapshot | null>(
+          ? rpc(
               Endpoints.sessionProjections,
               { request: { sessionId } },
             ).catch(() => null)
@@ -227,7 +226,7 @@ export function useEngineStreams({
   /** 用当前事件窗口重算对话、队列与回显退休（快照与增量共用一条路径）。 */
   const refreshFromEvents = useCallback(() => {
     setItems(foldChatItemsWithLocal(eventsRef.current, localCommandsRef.current));
-    const folded = foldQueue(eventsRef.current);
+    const folded = foldQueue(eventsRef.current, inboxRef.current);
     setQueue(folded.queue);
     setTurnStartedAt(lastTurnStartTime(eventsRef.current));
     // 回显退休：宿主已把这条提交落成 durable user/message 或队列项
@@ -275,10 +274,7 @@ export function useEngineStreams({
       olderRequestRef.current === request;
     setLoadingOlderHistory(true);
     try {
-      const page = await rpc<{
-        records: SessionHistoryRecord[];
-        hasMore: boolean;
-      }>(Endpoints.sessionPage, {
+      const page = await rpc(Endpoints.sessionPage, {
         request: {
           address: { kind: "session", sessionId },
           throughSeq: historyThroughSeqRef.current,
@@ -319,13 +315,13 @@ export function useEngineStreams({
 
   // 全局流：$events（会话增删/状态/审批/问答）+ workspace/follow（项目注册表）
   useEffect(() => {
-    const openStream = (endpoint: string, payload: unknown) => {
-      void qingwu.dshStreamOpen(endpoint, payload).catch((err) => {
+    const openStream = (endpoint: "$events" | typeof Endpoints.workspaceFollow) => {
+      void qingwu.dshStreamOpen(endpoint, {}).catch((err) => {
         setError(t("chat.errors.streamOpenFailed", { endpoint, message: toErrMsg(err) }));
       });
     };
-    openStream("$events", {});
-    openStream(Endpoints.workspaceFollow, {});
+    openStream("$events");
+    openStream(Endpoints.workspaceFollow);
 
     const handleRemoteEvent = (frame: RemoteEventFrame) => {
       if (frame.type === "ready") {
@@ -527,6 +523,7 @@ export function useEngineStreams({
       sessionStreamRef.current = null;
     }
     eventsRef.current = [];
+    inboxRef.current = undefined;
     setItems([]);
     setTodos(null);
     setHistoryHasMore(false);
@@ -555,7 +552,7 @@ export function useEngineStreams({
     }
 
     // 会话可用斜杠命令目录
-    void rpc<CommandDescriptor[]>(Endpoints.commandsList, {
+    void rpc(Endpoints.commandsList, {
       agentId: currentId,
     })
       .then((cmds) => {
@@ -566,7 +563,7 @@ export function useEngineStreams({
       });
 
     // 会话可用技能目录
-    void rpc<SkillListResult>(Endpoints.skillsList, {
+    void rpc(Endpoints.skillsList, {
       request: { sessionId: currentId },
     })
       .then((res) => {
@@ -648,7 +645,8 @@ export function useEngineStreams({
      * 从「跟着最后一行」切回静态摘要。旧引擎（0.1.4 及以前）的 durable
      * assistant/chunk 只发增量、没有 block-start，那就按增量类型兜底。
      */
-    const applyAssistantChunk = (chunk: AssistantBlockDelta) => {
+    const applyAssistantChunk = (chunk: unknown) => {
+      if (!isRecord(chunk)) return;
       if (chunk.type === "block-start") {
         setReasoningActive(chunk.blockType === "reasoning");
         return;
@@ -692,6 +690,10 @@ export function useEngineStreams({
           .map((record) => record.event);
         eventsRef.current = events;
         // 投影覆盖完整会话，null 表示引擎已清空，只有旧快照缺少投影时才回看日志。
+        const inbox = frame.projections?.values?.inbox;
+        inboxRef.current = frame.projections?.asOfSeq === frame.cursor && isInbox(inbox)
+          ? { inbox, cursor: frame.cursor }
+          : undefined;
         const projected = frame.projections?.values?.todos;
         setTodos(projected === null || Array.isArray(projected) ? projected : undefined);
         historyThroughSeqRef.current = frame.cursor;
@@ -739,7 +741,7 @@ export function useEngineStreams({
         const event = frame.event;
         if (event.type === "assistant/chunk") {
           // 旧引擎（0.1.4 及以前）的过程内增量走 durable 事件，保留兼容。
-          const chunk = (event.data as AssistantChunkEventData | null)?.chunk;
+          const chunk = isRecord(event.data) ? event.data.chunk : undefined;
           if (!chunk) return;
           applyAssistantChunk(chunk);
           return;

@@ -20,7 +20,7 @@ export function listDirectory(
   sessionId: string,
   path: string,
 ): Promise<WorkspaceDirectoryListing> {
-  return rpc<WorkspaceDirectoryListing>(Endpoints.workspaceFilesList, {
+  return rpc(Endpoints.workspaceFilesList, {
     workspaceFileScopeId: sessionId,
     path,
   });
@@ -31,7 +31,7 @@ export function statFile(
   sessionId: string,
   path: string,
 ): Promise<WorkspaceFileStat> {
-  return rpc<WorkspaceFileStat>(Endpoints.workspaceFilesStat, {
+  return rpc(Endpoints.workspaceFilesStat, {
     workspaceFileScopeId: sessionId,
     path,
   });
@@ -43,7 +43,7 @@ export function readTextPage(
   path: string,
   range: { offset?: number; limit?: number } = {},
 ): Promise<WorkspaceFileTextPage> {
-  return rpc<WorkspaceFileTextPage>(Endpoints.workspaceFilesRead, {
+  return rpc(Endpoints.workspaceFilesRead, {
     workspaceFileScopeId: sessionId,
     path,
     range,

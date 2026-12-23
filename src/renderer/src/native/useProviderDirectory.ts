@@ -10,10 +10,7 @@ import {
 import { useT } from "../i18n";
 import {
   Endpoints,
-  type ConfigurableProviderEntry,
   type CredentialInfo,
-  type RegisteredProvider,
-  type SettingsDescribeValue,
   type SettingsNamespaceView,
 } from "./protocol";
 import { rpc } from "./rpc";
@@ -26,6 +23,7 @@ import {
   stringAt,
   userSubtreeAt,
   valueAtPath,
+  type ProviderDraft,
   type ProviderRow,
 } from "./settings-domain";
 
@@ -60,10 +58,10 @@ export interface ProviderDirectory {
   llmViews: Record<string, SettingsNamespaceView>;
   settingsWritable: boolean;
   /** 选中供应商的用户段草稿（完整子树副本）。 */
-  draft: Record<string, unknown>;
+  draft: ProviderDraft;
   /** 草稿相对用户段基线是否有未保存修改。 */
   profileDirty: boolean;
-  setDraftField: (key: string, value: unknown) => void;
+  setDraftField: (key: string, value: ProviderDraft[string] | undefined) => void;
   loadProviders: () => Promise<void>;
   handleDeleteProvider: (row: ProviderRow) => Promise<void>;
   handleSaveProvider: (row: ProviderRow) => Promise<void>;
@@ -113,8 +111,8 @@ export function useProviderDirectory(options: {
    */
   const [draftStore, setDraftStore] = useState<{
     key: string;
-    baseline: Record<string, unknown>;
-    draft: Record<string, unknown>;
+    baseline: ProviderDraft;
+    draft: ProviderDraft;
   }>({ key: "", baseline: {}, draft: {} });
 
   /** 目录加载代次：保存搜索凭据会触发外部刷新，两次加载可能重叠，
@@ -129,12 +127,12 @@ export function useProviderDirectory(options: {
     const gen = ++loadGenRef.current;
     try {
       const [registered, declared, described] = await Promise.all([
-        rpc<RegisteredProvider[]>(Endpoints.llmListProviders, {}),
-        rpc<ConfigurableProviderEntry[]>(
+        rpc(Endpoints.llmListProviders, {}),
+        rpc(
           Endpoints.llmListConfigurableProviders,
           {},
         ),
-        rpc<SettingsDescribeValue>(Endpoints.settingsDescribe, {}),
+        rpc(Endpoints.settingsDescribe, {}),
       ]);
       if (gen !== loadGenRef.current) return;
       const namespaces = new Map(
@@ -167,7 +165,7 @@ export function useProviderDirectory(options: {
       ];
       let credentials: Record<string, CredentialInfo> = {};
       if (refs.length > 0) {
-        credentials = await rpc<Record<string, CredentialInfo>>(
+        credentials = await rpc(
           Endpoints.credentialsDescribe,
           { refs },
         );
@@ -224,7 +222,7 @@ export function useProviderDirectory(options: {
         const ref = row.apiKeyEnv ?? deriveKeyRef(row.provider);
         if (row.credentialConfigured) {
           try {
-            await rpc<void>(Endpoints.credentialsUnset, { ref });
+            await rpc(Endpoints.credentialsUnset, { ref });
           } catch {
             // 忽略凭据未配置错误
           }
@@ -348,7 +346,7 @@ export function useProviderDirectory(options: {
     draftStore.key === draftKey &&
     JSON.stringify(draftStore.draft) !== JSON.stringify(draftStore.baseline);
 
-  const setDraftField = useCallback((key: string, value: unknown) => {
+  const setDraftField = useCallback((key: string, value: ProviderDraft[string] | undefined) => {
     setDraftStore((store) => {
       const draft = { ...store.draft };
       if (typeof value === "string" && value.trim() === "") delete draft[key];
@@ -389,7 +387,7 @@ export function useProviderDirectory(options: {
           });
         }
         if (rawKey.length > 0) {
-          await rpc<void>(Endpoints.credentialsSet, { ref, value: rawKey });
+          await rpc(Endpoints.credentialsSet, { ref, value: rawKey });
         }
         setKeyInputs((prev) => ({ ...prev, [ref]: "" }));
         setCredMessage(

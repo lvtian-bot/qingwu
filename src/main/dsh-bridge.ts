@@ -1,16 +1,11 @@
+import type { RemoteStreamClientMessage, RemoteEventResult } from "@deepseek-ai/dsh-api-gateway/stream-protocol";
+import type { ClientRequest } from "@deepseek-ai/dsh-client-connection/client";
 import { randomUUID } from "node:crypto";
 import type { BrowserWindow } from "electron";
 import WebSocket from "ws";
 import type { DshRpcResult } from "../shared/types";
 import { parseDshResponse, parseDshStreamMessage } from "../shared/dsh-wire";
 import { redactSecrets } from "./logging";
-
-interface ClientRequestEnvelope {
-  type: "client-request";
-  rpcId: string;
-  method: string;
-  payload: unknown;
-}
 
 interface ActiveStream {
   endpoint: string;
@@ -87,7 +82,7 @@ export class DshBridge {
   async eventResult(
     clientId: string,
     eventId: string,
-    outcome: unknown,
+    outcome: RemoteEventResult["outcome"],
   ): Promise<DshRpcResult<unknown>> {
     return this.post(REMOTE_EVENT_RESULT_ENDPOINT, {
       args: { clientId, eventId, outcome },
@@ -105,7 +100,7 @@ export class DshBridge {
         error: { code: "internal", message: `非法 RPC endpoint: ${endpoint}` },
       };
     }
-    const envelope: ClientRequestEnvelope = {
+    const envelope: Omit<ClientRequest, "rpcId"> & { rpcId: string } = {
       type: "client-request",
       rpcId: randomUUID(),
       method: endpoint,
@@ -312,7 +307,7 @@ export class DshBridge {
     });
   }
 
-  private sendWhenOpen(message: Record<string, unknown>): void {
+  private sendWhenOpen(message: RemoteStreamClientMessage): void {
     if (!this.wsConnected || !this.ws || this.ws.readyState !== WebSocket.OPEN)
       return;
     this.ws.send(JSON.stringify(message));

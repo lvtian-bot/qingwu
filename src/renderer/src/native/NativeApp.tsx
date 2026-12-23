@@ -7,7 +7,7 @@ import "./native.css";
 import type { QueuedItem } from "./events";
 import {
   Endpoints,
-  type CommandExecution,
+  type PromptContentPart,
   type QueueAction,
   type UserQuestionAnswer,
 } from "./protocol";
@@ -447,7 +447,7 @@ export function NativeApp({
   const handleExitPlanMode = useCallback(async () => {
     if (!currentId) return;
     try {
-      const res = await rpc<CommandExecution>(Endpoints.commandsExecute, {
+      const res = await rpc(Endpoints.commandsExecute, {
         agentId: currentId,
         line: "/plan off",
         submittedAttachments: [],
@@ -593,7 +593,7 @@ export function NativeApp({
       }
       scrollToBottom("auto");
       const canonicalLine = `/${parsed.name}${parsed.args ? ` ${parsed.args}` : ""}`;
-      const res = await rpc<CommandExecution>(Endpoints.commandsExecute, {
+      const res = await rpc(Endpoints.commandsExecute, {
         agentId: targetSessionId,
         line: canonicalLine,
         submittedAttachments: [],
@@ -685,15 +685,7 @@ export function NativeApp({
       target: echoTarget,
     });
     try {
-      const content: Array<
-        | { type: "text"; text: string }
-        | {
-            type: "image";
-            mediaType: "image/png" | "image/jpeg" | "image/webp" | "image/gif";
-            data: string;
-            name?: string;
-          }
-      > = [];
+      const content: PromptContentPart[] = [];
       for (const img of images) {
         const base64 =
           img.base64 ||
@@ -1023,7 +1015,7 @@ export function NativeApp({
       }
 
       try {
-        const result = await rpc<FileReferenceCandidate[]>(
+        const result = await rpc(
           Endpoints.fileReferencesList,
           { agentId: agentSessionId, query },
         );

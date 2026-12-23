@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useT } from "../i18n";
-import { Endpoints, type ImageAttachmentRef, type SessionAttachmentRequest, type SessionAttachmentResult } from "./protocol";
+import { Endpoints, type ImageAttachmentRef, type ImageMediaType } from "./protocol";
 import { rpc } from "./rpc";
 
 /** 草稿中附加的图片项。 */
@@ -8,7 +8,7 @@ export interface DraftImage {
   id: string;
   file: File;
   previewUrl: string;
-  mediaType: "image/png" | "image/jpeg" | "image/webp" | "image/gif";
+  mediaType: ImageMediaType;
   name: string;
   base64?: string;
 }
@@ -46,7 +46,7 @@ export function isSupportedImage(file: File): boolean {
 
 export function getImageMediaType(
   file: File,
-): "image/png" | "image/jpeg" | "image/webp" | "image/gif" {
+): ImageMediaType {
   if (file.type === "image/png") return "image/png";
   if (file.type === "image/jpeg" || file.type === "image/jpg")
     return "image/jpeg";
@@ -89,6 +89,37 @@ export function base64ToBlobUrl(base64: string, mediaType: string): string {
 /** 缓存已加载的持久化图片 Blob URL，避免重复调用 RPC */
 const attachmentUrlCache = new Map<string, string>();
 
+/** 对话和队列共享附件回读，缓存按会话隔离，卸载后忽略迟到的回执。 */
+export function useMessageImage(image: MessageImageItem, sessionId?: string | null) {
+  const attachment = image.attachment;
+  const key = sessionId && attachment ? `${sessionId}:${attachment.attachmentId}` : null;
+  const [result, setResult] = useState<{ key: string; url: string | null } | null>(null);
+  const cached = key ? attachmentUrlCache.get(key) : undefined;
+
+  useEffect(() => {
+    if (image.url || !sessionId || !attachment || !key || cached) return;
+    let active = true;
+    setResult(null);
+    rpc(Endpoints.sessionAttachment, { request: { sessionId, attachment } })
+      .then((res) => {
+        if (!active) return;
+        const url = base64ToBlobUrl(res.data, res.attachment?.mediaType || "image/png");
+        attachmentUrlCache.set(key, url);
+        setResult({ key, url });
+      })
+      .catch(() => {
+        if (active) setResult({ key, url: null });
+      });
+    return () => {
+      active = false;
+    };
+    // 日志重新折算可能重建对象，附件内容由会话和不可变引用 ID 确定。
+  }, [image.url, sessionId, key, cached]);
+
+  const src = image.url ?? cached ?? (result?.key === key ? result.url : null);
+  return { src, error: !src && result?.key === key && result.url === null };
+}
+
 /** 消息内图片展示项：支持 blob 预览 URL 与宿主附件引用按需异步加载。 */
 export function MessageImageView({
   image,
@@ -100,54 +131,7 @@ export function MessageImageView({
   onPreview?: (url: string) => void;
 }) {
   const t = useT();
-  const attachmentId = image.attachment?.attachmentId;
-  const [src, setSrc] = useState<string | null>(image.url ?? null);
-  const [loading, setLoading] = useState(!image.url && !!attachmentId);
-  const [error, setError] = useState(false);
-
-  useEffect(() => {
-    if (image.url) {
-      setSrc(image.url);
-      setLoading(false);
-      return;
-    }
-    const attachment = image.attachment;
-    if (!attachment || !sessionId) return;
-
-    const cacheKey = `${sessionId}:${attachment.attachmentId}`;
-    const cached = attachmentUrlCache.get(cacheKey);
-    if (cached) {
-      setSrc(cached);
-      setLoading(false);
-      return;
-    }
-
-    let active = true;
-    setLoading(true);
-    setError(false);
-
-    const request: SessionAttachmentRequest = { sessionId, attachment };
-    rpc<SessionAttachmentResult>(Endpoints.sessionAttachment, { request })
-      .then((res) => {
-        if (!active) return;
-        const blobUrl = base64ToBlobUrl(
-          res.data,
-          res.attachment?.mediaType || "image/png",
-        );
-        attachmentUrlCache.set(cacheKey, blobUrl);
-        setSrc(blobUrl);
-        setLoading(false);
-      })
-      .catch(() => {
-        if (!active) return;
-        setError(true);
-        setLoading(false);
-      });
-
-    return () => {
-      active = false;
-    };
-  }, [image.url, attachmentId, sessionId]);
+  const { src, error } = useMessageImage(image, sessionId);
 
   if (error) {
     return (
@@ -157,7 +141,7 @@ export function MessageImageView({
     );
   }
 
-  if (loading || !src) {
+  if (!src) {
     return (
       <div className="native-msg-image-loading" title={t("chat.images.loadingTitle")}>
         <div className="native-spinner" />

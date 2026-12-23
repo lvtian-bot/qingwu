@@ -9,8 +9,10 @@
 ## 主要代码入口
 
 - 引擎进程：`src/main/harness.ts`、`console.ts`、`config.ts`、`app-lifecycle.ts`、`scripts/fetch-node-runtime.cjs`、`before-pack.cjs`。
-- 通信与契约：`src/main/dsh-bridge.ts`、`src/shared/dsh-wire.ts`、`types.ts`、`src/preload/index.ts`、`src/renderer/src/native/rpc.ts`、`protocol.ts`。
+- 通信与契约：`src/main/dsh-bridge.ts`、`src/shared/dsh-remote.ts`、`dsh-wire.ts`、`types.ts`、`src/preload/index.ts`、`src/renderer/src/native/rpc.ts`、`protocol.ts`。
 - 调用和流的消费方：`src/renderer/src/native/useEngineStreams.ts`、`PendingInteraction.tsx`、`NativeApp.tsx`。
+
+[客户端复用边界](客户端复用边界.md)记录各层使用的公开入口、不能等价替换的行为与升级时的判断依据。
 
 ## 不可忽略的技术约束
 

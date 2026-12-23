@@ -11,6 +11,7 @@ import {
   stringAt,
   valueAtPath,
   type CustomModelEntry,
+  type ProviderDraft,
   type ProviderRow,
 } from "./settings-domain";
 import { KeyVisibilityToggle, ModelItemRow } from "./settings-ui";
@@ -20,13 +21,13 @@ export function ProviderDetail(props: {
   row: ProviderRow;
   /** 添加流程中：供应商尚未加入左侧列表，保存后加入。 */
   adding?: boolean;
-  models: ModelCatalogModel[];
+  models: readonly ModelCatalogModel[];
   /** 所属设置命名空间视图（承载 profile 的解析值、用户段与修订号）。 */
   view?: SettingsNamespaceView;
   writable: boolean;
   /** 用户段草稿（完整子树副本；受管字段经 onDraftField 修改）。 */
-  draft: Record<string, unknown>;
-  onDraftField: (key: string, value: unknown) => void;
+  draft: ProviderDraft;
+  onDraftField: (key: string, value: ProviderDraft[string] | undefined) => void;
   inputValue: string;
   visible: boolean;
   loading: boolean;

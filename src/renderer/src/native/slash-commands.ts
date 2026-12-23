@@ -125,9 +125,8 @@ export const SECTION_ORDER: Record<SlashSection, string[]> = {
 /**
  * 纯前端命令扩展（由界面自己执行，不走引擎的命令 RPC）：
  * - `/model` 呼出模型与推理档位面板；
- * - `/export` 由主进程把当前会话日志打包成 ZIP 存到下载目录。官方 `/export`
- *   由 web-app 层注册宿主命令，青梧的 profile 不加载该层，引擎里没有这条指令，
- *   因此由客户端接管，用户可感知的行为与官方一致（导出会话 + 子会话 + 附件）。
+ * - `/export` 在断线时也能使用，由主进程把本机日志打包到下载目录。
+ *   web-app 注册的导出依赖在线宿主，归档结构和附件范围与桌面导出不同。
  */
 export const CLIENT_COMMANDS: SlashCommandItem[] = [
   {
@@ -265,9 +264,9 @@ export function sortCommandItems(items: SlashCommandItem[]): SlashCommandItem[] 
  * 当宿主命令列表为空（如未进入会话）时，使用 BASELINE_HOST_COMMANDS 兜底。
  */
 export function mergeCommands(
-  hostDescriptors: CommandDescriptor[],
+  hostDescriptors: readonly CommandDescriptor[],
   clientCommands: SlashCommandItem[] = CLIENT_COMMANDS,
-  skills: SkillDescriptor[] = [],
+  skills: readonly SkillDescriptor[] = [],
 ): SlashCommandItem[] {
   const items: SlashCommandItem[] = [];
   const seen = new Set<string>();

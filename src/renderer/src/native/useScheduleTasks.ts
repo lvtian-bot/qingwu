@@ -4,7 +4,7 @@
  * 引擎 0.2.2 起，单个任务的修改与删除合为 schedule/edit（以 action 区分），
  * 并发保护由 expectedUpdatedAt 版本号承担；另提供宿主级的「清除全部已结束任务」。
  *
- * 引擎的 schedule/changed 事件不经当前桥接层转发，列表以「打开页面拉取 +
+ * 当前界面未消费全局流中的 schedule/changed 事件，列表以「打开页面拉取 +
  * 每次操作成功后重拉」保持新鲜；重连后由边沿触发刷新。
  */
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -12,9 +12,9 @@ import { useT } from "../i18n";
 import type {
   ScheduleCatalogEntry,
   ScheduleDeliveryHistoryResult,
-  ScheduleDeleteInactiveResult,
   ScheduleEditRequest,
   ScheduleEditResult,
+  ScheduleId,
   SchedulePatch,
 } from "./protocol";
 import { Endpoints } from "./protocol";
@@ -36,16 +36,16 @@ export interface ScheduleTasksState {
   updateTask: (
     expectedUpdatedAt: string | null,
     patch: SchedulePatch,
-    id: string,
+    id: ScheduleId,
   ) => Promise<ScheduleCatalogEntry>;
   /** 暂停（active=false）或恢复（active=true）任务，规则同官方界面。 */
   setActive: (
-    id: string,
+    id: ScheduleId,
     expectedUpdatedAt: string | null,
     active: boolean,
   ) => Promise<ScheduleCatalogEntry>;
   /** 删除任务；目录随后重拉。 */
-  deleteTask: (id: string, expectedUpdatedAt: string | null) => Promise<void>;
+  deleteTask: (id: ScheduleId, expectedUpdatedAt: string | null) => Promise<void>;
   /** 清除全部已结束任务，返回实际清除数量。 */
   deleteInactive: () => Promise<number>;
   /** 拉取运行历史（最近一页）。 */
@@ -74,7 +74,7 @@ export function useScheduleTasks(
     const generation = ++generationRef.current;
     setLoading(true);
     try {
-      const value = await rpc<ScheduleCatalogEntry[]>(
+      const value = await rpc(
         Endpoints.scheduleCatalog,
         {},
       );
@@ -98,7 +98,7 @@ export function useScheduleTasks(
   /** 统一的 edit 调用：不检查 code 会把未生效的操作当成成功。 */
   const edit = useCallback(
     async (request: ScheduleEditRequest): Promise<ScheduleEditResult> => {
-      const result = await rpc<ScheduleEditResult>(Endpoints.scheduleEdit, {
+      const result = await rpc(Endpoints.scheduleEdit, {
         request,
       });
       if ("code" in result && typeof result.code === "string") {
@@ -113,7 +113,7 @@ export function useScheduleTasks(
     async (
       expectedUpdatedAt: string | null,
       patch: SchedulePatch,
-      id: string,
+      id: ScheduleId,
     ): Promise<ScheduleCatalogEntry> => {
       const result = await edit({
         id,
@@ -132,13 +132,13 @@ export function useScheduleTasks(
   );
 
   const setActive = useCallback(
-    (id: string, expectedUpdatedAt: string | null, nextActive: boolean) =>
+    (id: ScheduleId, expectedUpdatedAt: string | null, nextActive: boolean) =>
       updateTask(expectedUpdatedAt, { active: nextActive }, id),
     [updateTask],
   );
 
   const deleteTask = useCallback(
-    async (id: string, expectedUpdatedAt: string | null) => {
+    async (id: ScheduleId, expectedUpdatedAt: string | null) => {
       try {
         await edit({ id, action: "delete", expectedUpdatedAt });
       } catch (err) {
@@ -154,7 +154,7 @@ export function useScheduleTasks(
   );
 
   const deleteInactive = useCallback(async () => {
-    const result = await rpc<ScheduleDeleteInactiveResult>(
+    const result = await rpc(
       Endpoints.scheduleDeleteInactive,
       {},
     );
@@ -164,7 +164,7 @@ export function useScheduleTasks(
 
   const loadHistory = useCallback(
     (entry: ScheduleCatalogEntry) =>
-      rpc<ScheduleDeliveryHistoryResult>(Endpoints.scheduleHistory, {
+      rpc(Endpoints.scheduleHistory, {
         request: { id: entry.id, limit: 20 },
       }),
     [],

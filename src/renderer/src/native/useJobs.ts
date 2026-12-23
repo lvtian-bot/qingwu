@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState } from "react";
 import {
   Endpoints,
   type JobFollowFrame,
-  type JobKillValue,
   type JobListFrame,
   type JobRow,
 } from "./protocol";
@@ -109,7 +108,7 @@ export function useSessionJobs(sessionId: string | null): JobsState {
   }, [sessionId]);
 
   const killJob = useCallback(async (targetSessionId: string, jobId: string) => {
-    const result = await rpc<JobKillValue>(Endpoints.jobKill, {
+    const result = await rpc(Endpoints.jobKill, {
       request: { sessionId: targetSessionId, jobId },
     });
     return (

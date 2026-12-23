@@ -55,7 +55,7 @@ export function useWebSearchSettings(options?: WebSearchSettingsOptions) {
     ]))];
     setCredentials((before) => Object.fromEntries(refs.map((ref) => [ref, { ...before[ref], known: false }])));
     try {
-      const result = await rpc<Record<string, CredentialInfo>>(Endpoints.credentialsDescribe, { refs });
+      const result = await rpc(Endpoints.credentialsDescribe, { refs });
       if (!alive.current || sequence !== credentialSequence.current) return;
       setCredentials(Object.fromEntries(refs.map((ref) => [ref, result?.[ref]
         ? { ...result[ref], known: true } : { known: false }])));
@@ -66,7 +66,7 @@ export function useWebSearchSettings(options?: WebSearchSettingsOptions) {
   const load = useCallback(async (saved?: SearchService) => {
     const sequence = ++loadSequence.current;
     try {
-      let result = await rpc<SettingsDescribeValue>(Endpoints.settingsDescribe, {});
+      let result = await rpc(Endpoints.settingsDescribe, {});
       if (!alive.current || sequence !== loadSequence.current) return false;
       if (!Array.isArray(result?.namespaces) || !namespace(result, "web")) throw new Error("配置不可用");
       // 旧版搜索已下线：检测到旧版默认组合（旧版搜索 + 官方匿名抓取）且可写时静默迁移
@@ -88,7 +88,7 @@ export function useWebSearchSettings(options?: WebSearchSettingsOptions) {
               const ns = namespace(result, nsName)!;
               await rpc(Endpoints.settingsMutate, { ns: nsName, ops, expectedRevision: ns.revision });
             }
-            const migrated = await rpc<SettingsDescribeValue>(Endpoints.settingsDescribe, {});
+            const migrated = await rpc(Endpoints.settingsDescribe, {});
             if (Array.isArray(migrated?.namespaces) && namespace(migrated, "web")) result = migrated;
           } catch {
             // 迁移失败不阻塞设置页加载。
@@ -184,7 +184,7 @@ export function useWebSearchSettings(options?: WebSearchSettingsOptions) {
     try {
       if (keyChange) {
         await rpc(Endpoints.credentialsSet, { ref, value: selectedDraft.apiKeyDraft.trim() });
-        const verified = await rpc<Record<string, CredentialInfo>>(Endpoints.credentialsDescribe, { refs: [ref] });
+        const verified = await rpc(Endpoints.credentialsDescribe, { refs: [ref] });
         if (!verified?.[ref]?.configured) throw new Error("凭据未保存");
         publishDrafts({ ...draftsRef.current, [targetMode]: { ...draftsRef.current[targetMode], apiKeyDraft: "" } });
         callbacks.current?.onRefreshCredentials?.();
