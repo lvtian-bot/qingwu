@@ -13,6 +13,7 @@ import {
   expandStreamRecords,
   foldChatItemsWithLocal,
   foldQueue,
+  foldTodos,
   foldUserRpcIds,
   lastTurnStartTime,
   type LocalCommandEntry,
@@ -32,6 +33,7 @@ import type {
   SessionSummary,
   SkillDescriptor,
   SkillListResult,
+  TodoEntry,
   UserQuestionsRequestPayload,
   WorkspaceFollowFrame,
   WorkspaceView,
@@ -39,9 +41,13 @@ import type {
 import { Endpoints } from "./protocol";
 import type { PendingApproval, PendingQuestion } from "./PendingInteraction";
 import { rpc, toErrMsg } from "./rpc";
-import { orderWorkspaces, sessionTitle, upsertWorkspace } from "./sidebar-data";
+import { migrateSessionPins, orderWorkspaces, sessionTitle, upsertWorkspace } from "./sidebar-data";
 
 const qingwu = window.qingwu;
+
+function pinSession(sessionId: string) {
+  return rpc(Endpoints.workspacePinSession, { request: { sessionId } });
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -109,12 +115,22 @@ export function useEngineStreams({
   const [workspaces, setWorkspaces] = useState<WorkspaceView[]>([]);
   /** 宿主全量已归档会话集合：列表与分组必须主动排除，解归档前不显示。 */
   const [archivedSessionIds, setArchivedSessionIds] = useState<string[]>([]);
+  const [pinnedSessionIds, setPinnedSessionIds] = useState<readonly string[]>([]);
+  const migratingPins = useRef(false);
+  // 由 workspace/follow 统一更新次序，避免较晚到达的操作回执覆盖新快照。
+  const toggleSessionPin = (sessionId: string) => {
+    const request = pinnedSessionIds.includes(sessionId)
+      ? rpc(Endpoints.workspaceUnpinSession, { request: { sessionId } })
+      : pinSession(sessionId);
+    void request.catch((err) => setError(toErrMsg(err)));
+  };
   /** 后台执行完成但用户尚未查看的会话集合（左侧蓝点提醒）。 */
   const [unreadFinishedSessionIds, setUnreadFinishedSessionIds] = useState<
     Set<string>
   >(new Set());
 
   const [running, setRunning] = useState(false);
+  const [todos, setTodos] = useState<TodoEntry[] | null | undefined>(null);
   const [items, setItems] = useState<TurnView[]>([]);
   /** 流式正文文本（text-delta 累积，settlement 时清空转正）。 */
   const [draft, setDraft] = useState("");
@@ -442,24 +458,29 @@ export function useEngineStreams({
     };
 
     const handleWorkspaceFollow = (frame: WorkspaceFollowFrame) => {
-      if (frame.type === "baseline") {
-        setWorkspaces(frame.value?.items ?? []);
-        setArchivedSessionIds(frame.value?.archivedSessionIds ?? []);
-        return;
-      }
-      if (frame.type === "upsert" && frame.workspace) {
-        setWorkspaces((prev) => upsertWorkspace(prev, frame.workspace!));
+      if (frame.type === "baseline" || frame.type === "replace") {
+        const { items, archivedSessionIds, pinnedSessionIds } = frame.value ?? {};
+        if (!Array.isArray(items) || !Array.isArray(archivedSessionIds)) return;
+        setWorkspaces([...items]);
+        setArchivedSessionIds([...archivedSessionIds]);
+        if (!Array.isArray(pinnedSessionIds)) return;
+        setPinnedSessionIds(pinnedSessionIds);
+        if (frame.type === "baseline" && !migratingPins.current) {
+          migratingPins.current = true;
+          void migrateSessionPins(pinnedSessionIds, archivedSessionIds, pinSession)
+            .catch((err) => setError(toErrMsg(err)))
+            .finally(() => { migratingPins.current = false; });
+        }
+      } else if (frame.type === "pinned" && Array.isArray(frame.pinnedSessionIds)) {
+        setPinnedSessionIds(frame.pinnedSessionIds);
+      } else if (frame.type === "upsert" && frame.workspace) {
+        setWorkspaces((prev) => upsertWorkspace(prev, frame.workspace));
       } else if (frame.type === "remove" && frame.workspaceId) {
-        setWorkspaces((prev) =>
-          prev.filter((w) => w.workspaceId !== frame.workspaceId),
-        );
+        setWorkspaces((prev) => prev.filter((w) => w.workspaceId !== frame.workspaceId));
       } else if (frame.type === "order" && Array.isArray(frame.workspaceIds)) {
-        setWorkspaces((prev) => orderWorkspaces(prev, frame.workspaceIds!));
-      } else if (
-        frame.type === "archived" &&
-        Array.isArray(frame.archivedSessionIds)
-      ) {
-        setArchivedSessionIds(frame.archivedSessionIds);
+        setWorkspaces((prev) => orderWorkspaces(prev, frame.workspaceIds));
+      } else if (frame.type === "archived" && Array.isArray(frame.archivedSessionIds)) {
+        setArchivedSessionIds([...frame.archivedSessionIds]);
       }
     };
 
@@ -507,6 +528,7 @@ export function useEngineStreams({
     }
     eventsRef.current = [];
     setItems([]);
+    setTodos(null);
     setHistoryHasMore(false);
     setLoadingOlderHistory(false);
     historyThroughSeqRef.current = 0;
@@ -669,6 +691,9 @@ export function useEngineStreams({
           .filter((record) => record.type === "event")
           .map((record) => record.event);
         eventsRef.current = events;
+        // 投影覆盖完整会话，null 表示引擎已清空，只有旧快照缺少投影时才回看日志。
+        const projected = frame.projections?.values?.todos;
+        setTodos(projected === null || Array.isArray(projected) ? projected : undefined);
         historyThroughSeqRef.current = frame.cursor;
         setHistoryHasMore(frame.hasMore);
         refreshFromEvents();
@@ -721,6 +746,11 @@ export function useEngineStreams({
         }
         if (event.type === "assistant/message") {
           resetStreamingDisplay();
+        }
+        if (event.type === "turn/start") setTodos((prev) => prev === undefined ? undefined : null);
+        if (event.type === "todo/write") {
+          const data = event.data as { todos?: TodoEntry[] } | null;
+          if (Array.isArray(data?.todos)) setTodos(data.todos);
         }
         appendEvent(event);
       }
@@ -793,6 +823,9 @@ export function useEngineStreams({
     setWorkspaces,
     archivedSessionIds,
     setArchivedSessionIds,
+    pinnedSessionIds,
+    toggleSessionPin,
+    todos: todos === undefined ? foldTodos(eventsRef.current) : todos,
     unreadFinishedSessionIds,
     setUnreadFinishedSessionIds,
     refreshSessions,

@@ -13,11 +13,10 @@ import {
   reorderIds,
   saveCollapsedSections,
   saveCollapsedWorkspaces,
-  savePinnedData,
+  savePinnedWorkspaces,
   sessionTitle,
   sortSessionsByRecency,
   WORKSPACE_SESSION_PREVIEW_LIMIT,
-  type PinnedData,
   type SidebarSectionKey,
 } from "./sidebar-data";
 import type { PanelWidth } from "./usePanelWidth";
@@ -29,53 +28,27 @@ export function useSessionSidebar(
   archivedSet: Set<string>,
   /** 当前会话所在项目：进入它的会话时自动展开一次，之后是否收起只听用户的。 */
   currentWorkspaceId: string | null,
+  pinnedSessionIds: readonly string[],
 ) {
   const t = useT();
-  /** 侧栏置顶数据（本地持久化）。 */
-  const [pinnedData, setPinnedData] = useState<PinnedData>(loadPinnedData);
+  const [pinnedWorkspaceIds, setPinnedWorkspaceIds] = useState(() => loadPinnedData().workspaces);
   /** 已折叠的项目分组（本地持久化，未登记的默认展开）。 */
   const [collapsedWorkspaces, setCollapsedWorkspaces] = useState<Set<string>>(
     loadCollapsedWorkspaces,
   );
-  const toggleWorkspacePin = useCallback((workspaceId: string) => {
-    setPinnedData((prev) => {
-      const exists = prev.workspaces.includes(workspaceId);
-      const nextWorkspaces = exists
-        ? prev.workspaces.filter((id) => id !== workspaceId)
-        : [workspaceId, ...prev.workspaces];
-      const next = { ...prev, workspaces: nextWorkspaces };
-      savePinnedData(next);
-      return next;
-    });
-  }, []);
+  const toggleWorkspacePin = (workspaceId: string) => {
+    const next = pinnedWorkspaceIds.includes(workspaceId)
+      ? pinnedWorkspaceIds.filter((id) => id !== workspaceId)
+      : [workspaceId, ...pinnedWorkspaceIds];
+    setPinnedWorkspaceIds(next);
+    savePinnedWorkspaces(next);
+  };
 
-  const toggleSessionPin = useCallback((sessionId: string) => {
-    setPinnedData((prev) => {
-      const exists = prev.sessions.includes(sessionId);
-      const nextSessions = exists
-        ? prev.sessions.filter((id) => id !== sessionId)
-        : [sessionId, ...prev.sessions];
-      const next = { ...prev, sessions: nextSessions };
-      savePinnedData(next);
-      return next;
-    });
-  }, []);
-
-  const reorderPinnedWorkspace = useCallback(
-    (workspaceId: string, beforeWorkspaceId?: string) => {
-      setPinnedData((prev) => {
-        const nextWorkspaces = reorderIds(
-          prev.workspaces,
-          workspaceId,
-          beforeWorkspaceId,
-        );
-        const next = { ...prev, workspaces: nextWorkspaces };
-        savePinnedData(next);
-        return next;
-      });
-    },
-    [],
-  );
+  const reorderPinnedWorkspace = (workspaceId: string, beforeWorkspaceId?: string) => {
+    const next = reorderIds(pinnedWorkspaceIds, workspaceId, beforeWorkspaceId);
+    setPinnedWorkspaceIds(next);
+    savePinnedWorkspaces(next);
+  };
   /** 会话搜索（纯前端标题过滤）。 */
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchText, setSearchText] = useState("");
@@ -220,12 +193,12 @@ export function useSessionSidebar(
   );
 
   const pinnedWsSet = useMemo(
-    () => new Set(pinnedData.workspaces),
-    [pinnedData.workspaces],
+    () => new Set(pinnedWorkspaceIds),
+    [pinnedWorkspaceIds],
   );
   const pinnedSessionSet = useMemo(
-    () => new Set(pinnedData.sessions),
-    [pinnedData.sessions],
+    () => new Set(pinnedSessionIds),
+    [pinnedSessionIds],
   );
 
   const filteredVisibleSessions = useMemo(() => {
@@ -274,17 +247,17 @@ export function useSessionSidebar(
   // 1. 置顶项目（保持置顶时间倒序）
   const pinnedWorkspaces = useMemo(() => {
     const wsMap = new Map(workspaces.map((w) => [w.workspaceId, w]));
-    return pinnedData.workspaces
+    return pinnedWorkspaceIds
       .map((id) => wsMap.get(id))
       .filter((w): w is WorkspaceView => Boolean(w));
-  }, [workspaces, pinnedData.workspaces]);
+  }, [workspaces, pinnedWorkspaceIds]);
 
   // 2. 置顶会话（保持置顶时间倒序，包含独立会话与项目内会话）
   const pinnedSessionsList = useMemo(() => {
-    return pinnedData.sessions
+    return pinnedSessionIds
       .map((id) => filteredSessionById.get(id))
       .filter((s): s is SessionSummary => Boolean(s));
-  }, [pinnedData.sessions, filteredSessionById]);
+  }, [pinnedSessionIds, filteredSessionById]);
 
   // 3. 普通项目（排除已置顶的项目）
   const normalWorkspaces = useMemo(() => {
@@ -312,7 +285,6 @@ export function useSessionSidebar(
     expandWorkspace,
     forgetCollapsedWorkspace: expandWorkspace,
     toggleWorkspacePin,
-    toggleSessionPin,
     reorderPinnedWorkspace,
     getWorkspaceSessions,
     isWorkspaceListed,
@@ -342,6 +314,7 @@ interface SessionSidebarProps {
   handleWorkspaceDelete: (id: string) => Promise<boolean>;
   handleWorkspaceReorder: (id: string, beforeId?: string) => Promise<void>;
   handleSessionRename: (id: string, title: string) => Promise<void>;
+  toggleSessionPin: (id: string) => void;
   handleSessionArchive: (id: string) => Promise<void>;
   setError: (message: string) => void;
   onOpenSettings: () => void;
@@ -366,6 +339,7 @@ export function SessionSidebar({
   handleWorkspaceReorder,
   handleSessionRename,
   handleSessionArchive,
+  toggleSessionPin,
   setError,
   onOpenSettings,
   onOpenScheduleTasks,
@@ -381,7 +355,6 @@ export function SessionSidebar({
     setSessionVisibleCount,
     toggleWorkspaceGroup,
     toggleWorkspacePin,
-    toggleSessionPin,
     reorderPinnedWorkspace,
     getWorkspaceSessions,
     isWorkspaceListed,

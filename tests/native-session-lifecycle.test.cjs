@@ -203,7 +203,7 @@ const record = (seq) => ({
   event: { seq, time: seq, type: "turn/start", data: {} },
 });
 
-function streamHarness() {
+function streamHarness(workspaceRpc) {
   const h = hookHarness();
   const listeners = new Set();
   const opens = [];
@@ -237,6 +237,7 @@ function streamHarness() {
       "./rpc": {
         toErrMsg: (err) => err.message,
         rpc(endpoint, payload) {
+          if (endpoint.startsWith("workspace/")) return workspaceRpc(endpoint, payload);
           if (endpoint === "session/page") {
             const pending = deferred();
             pages.push({ ...pending, payload });
@@ -281,6 +282,7 @@ function streamHarness() {
     errors,
     cancelled,
     emit,
+    workspace: (value) => listeners.forEach((fn) => fn({ endpoint: "workspace/follow", value })),
     snapshot,
     get anchors() {
       return anchors;
@@ -412,4 +414,57 @@ test("会话流错误和提前结束解除初始加载，返回空白页同样�
     await tick();
     assert.ok(h.cancelled.includes("late-B"));
   }
+});
+
+test("任务清单用完整投影开场，实时整表替换，翻页与过期会话不能覆盖它", async () => {
+  const h = streamHarness();
+  await h.connect();
+  const first = [{ content: "准备", status: "pending" }];
+  const next = [{ content: "完成", status: "completed" }];
+  const snapshot = (todos) => h.emit("A", {
+    type: "snapshot", cursor: 10, records: [record(10)], hasMore: true,
+    projections: { asOfSeq: 10, values: { todos } },
+  });
+  snapshot(first);
+  assert.deepEqual(h.render().todos, first);
+  const loading = h.render().loadOlderHistory();
+  const write = { type: "event", event: { seq: 11, type: "todo/write", data: { todos: next } } };
+  h.emit("A", write);
+  h.pages[0].resolve({ records: [record(1)], hasMore: false });
+  await loading;
+  assert.deepEqual(h.render().todos, next);
+  h.emit("A", record(12));
+  assert.equal(h.render().todos, null);
+  h.emit("A", { type: "snapshot", cursor: 11, records: [write], hasMore: false });
+  assert.deepEqual(h.render().todos, next);
+  h.emit("A", { type: "snapshot", cursor: 11, records: [write], projections: { values: { todos: null } } });
+  assert.equal(h.render().todos, null);
+  snapshot(first);
+  await h.connect("B");
+  h.emit("A", write);
+  assert.equal(h.render().todos, null);
+});
+
+test("会话置顶接受引擎的完整基线、变更和替换，失败不改状态", async (t) => {
+  const calls = [];
+  const h = streamHarness(async (endpoint, { request }) => {
+    calls.push([endpoint, request.sessionId]);
+    if (request.sessionId === "bad") throw new Error("offline");
+  });
+  const previous = Object.getOwnPropertyDescriptor(global, "localStorage");
+  Object.defineProperty(global, "localStorage", { value: { getItem: () => null }, configurable: true });
+  t.after(() => previous ? Object.defineProperty(global, "localStorage", previous) : delete global.localStorage);
+  await h.connect();
+  const baseline = { items: [], archivedSessionIds: [], pinnedSessionIds: ["A"] };
+  h.workspace({ type: "baseline", value: baseline });
+  assert.deepEqual(h.render().pinnedSessionIds, ["A"]);
+  h.render().toggleSessionPin("A");
+  h.workspace({ type: "pinned", pinnedSessionIds: [] });
+  h.render().toggleSessionPin("A");
+  assert.deepEqual(calls, [["workspace/unpinSession", "A"], ["workspace/pinSession", "A"]]);
+  h.workspace({ type: "replace", value: { ...baseline, pinnedSessionIds: ["B"] } });
+  h.render().toggleSessionPin("bad");
+  await tick();
+  assert.deepEqual(h.render().pinnedSessionIds, ["B"]);
+  assert.deepEqual(h.errors, ["offline"]);
 });

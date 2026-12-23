@@ -4,7 +4,7 @@ import { TRANSCRIPT_VIEW_MODES, type ChatWidth, type TranscriptViewMode } from "
 import { useT } from "../i18n";
 import { Markdown } from "./markdown";
 import "./native.css";
-import { foldTodos, type QueuedItem } from "./events";
+import type { QueuedItem } from "./events";
 import {
   Endpoints,
   type CommandExecution,
@@ -207,6 +207,9 @@ export function NativeApp({
     setWorkspaces,
     archivedSessionIds,
     setArchivedSessionIds,
+    pinnedSessionIds,
+    toggleSessionPin,
+    todos,
     unreadFinishedSessionIds,
     setUnreadFinishedSessionIds,
     refreshSessions,
@@ -276,6 +279,7 @@ export function NativeApp({
     workspaces,
     archivedSet,
     currentId ? workspaceOfSession.get(currentId) ?? null : null,
+    pinnedSessionIds,
   );
 
   const actions = useSessionActions({
@@ -496,8 +500,6 @@ export function NativeApp({
   const availableCommands = useMemo(() => {
     return mergeCommands(hostCommands, CLIENT_COMMANDS, skills);
   }, [hostCommands, skills]);
-
-  const todos = useMemo(() => foldTodos(eventsRef.current), [items]);
 
   const handleExecuteCommand = async (
     line: string,
@@ -1069,6 +1071,7 @@ export function NativeApp({
         handleWorkspaceReorder={handleWorkspaceReorder}
         handleSessionRename={handleSessionRename}
         handleSessionArchive={handleSessionArchive}
+        toggleSessionPin={toggleSessionPin}
         setError={setError}
         onOpenSettings={() => {
           setSettingsOpen(true);

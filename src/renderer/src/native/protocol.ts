@@ -6,6 +6,8 @@
  * 其基础信封由 shared/dsh-wire.ts 在运行时验证；嵌套事件内容不在此编译门禁内。
  */
 
+import type { TodoItem } from '@deepseek-ai/dsh-tool-todo/client';
+
 // ---------- 一元 RPC endpoint ----------
 
 /** 界面消费的一元 RPC endpoint（wire 名为斜杠分隔）。 */
@@ -41,6 +43,8 @@ export const Endpoints = {
   workspaceRename: 'workspace/rename',
   workspaceDelete: 'workspace/delete',
   workspaceInsertBefore: 'workspace/insertBefore',
+  workspacePinSession: 'workspace/pinSession',
+  workspaceUnpinSession: 'workspace/unpinSession',
   workspaceArchiveSession: 'workspace/archiveSession',
   workspaceUnarchiveSession: 'workspace/unarchiveSession',
   directoryPickerPick: 'directoryPicker/pick',
@@ -62,123 +66,16 @@ export const Endpoints = {
   eventsResult: '$events/result',
 } as const;
 
-export type JobStatus = 'running' | 'stopping' | 'completed' | 'killed' | 'failed';
-
-export type JobChannel = 'stdout' | 'stderr' | 'log';
-
-export interface JobChunk {
-  at: number;
-  text: string;
-  channel?: JobChannel;
-  gapBefore?: true;
-}
-
-export interface JobRow {
-  id: string;
-  kind: string;
-  label: string;
-  owner?: string;
-  outputLimitBytes?: number;
-  status: JobStatus;
-  startedAt: number;
-  finishedAt?: number;
-  detail?: string;
-  progress?: string;
-  output: {
-    total: number;
-    earliest: number;
-    spillPaths?: string[];
-  };
-}
-
-export interface JobListRequest {
-  sessionId: string;
-}
-
-export interface JobListFrame {
-  type: 'rows';
-  jobs: JobRow[];
-}
-
-export interface JobKillRequest {
-  sessionId: string;
-  jobId: string;
-}
-
-export interface JobKillValue {
-  outcome: 'requested' | 'already-finished';
-}
-
-export interface JobFollowRequest {
-  sessionId?: string;
-  jobId: string;
-  from?: number;
-}
-
-export type JobFollowFrame =
-  | { type: 'opened'; job: JobRow; from: number }
-  | { type: 'output'; chunks: JobChunk[]; next: number; lossy?: true }
-  | { type: 'status'; job: JobRow };
-
-
-// ---------- workspaceFiles（引擎 workspace-files 插件的 Remote 命名空间） ----------
-
-/**
- * workspaceFiles 各方法的首个线上参数：授权 scope，值就是会话 id
- * （Host 按 Session 身份解析文件系统；wire 名由引擎 Typert 契约固定）。
- */
-export interface WorkspaceFilesScope {
-  workspaceFileScopeId: string;
-}
-
-/** 一个工作区文件的身份与新鲜度（不含内容）。 */
-export interface WorkspaceFileStat {
-  /** 文件在执行环境中的绝对路径（符号链接已解析）。 */
-  absolutePath: string;
-  /** 不透明的新鲜度标记，只用于比较，绝不解析。 */
-  version: string;
-  /** 整文件字节大小（后端能报告时携带）。 */
-  bytes?: number;
-}
-
-/** 一次分页文本读取返回的行窗口。 */
-export interface WorkspaceFileTextPage extends WorkspaceFileStat {
-  /** 本页首行（1 起算，按请求回显）。 */
-  offset: number;
-  /** 本页各行以 \n 连接，末行之后无终止符。 */
-  text: string;
-  /** 本页行数。 */
-  lines: number;
-  /** 本页是否包含文件最后一行。 */
-  eof: boolean;
-}
-
-/** 一个被列举目录的直接子项。 */
-export interface WorkspaceDirectoryEntry {
-  name: string;
-  type: 'file' | 'directory' | 'other';
-  /** 普通文件且后端能报告时携带。 */
-  size?: number;
-}
-
-/** 一次目录列举的结果：工作区相对路径 + 直接子项。 */
-export interface WorkspaceDirectoryListing {
-  /** 被列举目录相对工作区根的路径，根目录本身为空串。 */
-  path: string;
-  entries: WorkspaceDirectoryEntry[];
-  /** 子项数超出引擎条目上限时为 true。 */
-  truncated: boolean;
-}
-
-/** workspaceFiles/changes 流的帧：先 ready，随后为单个失效通知。 */
-export type WorkspaceWatchFrame =
-  | { kind: 'ready' }
-  | {
-      kind: 'change';
-      change:
-        | { absolutePath: string; version: string }
-        | { absolutePath: string; absent: true };
-    };
+// 只引用客户端公开类型，无需加载宿主模块。
+export type {
+  JobView as JobRow, JobListFrame, JobFollowFrame, JobKillValue,
+} from '@deepseek-ai/dsh-api-job-controller/types';
+export type {
+  WorkspaceDirectoryEntry, WorkspaceDirectoryListing, WorkspaceFileStat,
+  WorkspaceFileText as WorkspaceFileTextPage, WorkspaceFileWatchFrame as WorkspaceWatchFrame,
+} from '@deepseek-ai/dsh-api-workspace-files/types';
+export type { WorkspaceFollowFrame } from '@deepseek-ai/dsh-api-workspace-controller/types';
+export type { TodoItem as TodoEntry };
 
 // ---------- 模型目录与选择（0.1.2 wire 实测形状） ----------
 
@@ -587,7 +484,7 @@ export interface WriteArgs {
 }
 
 export interface TodoWriteArgs {
-  todos: { content: string; status: string }[];
+  todos: TodoItem[];
 }
 
 export interface PresentFileItem {
@@ -708,16 +605,7 @@ export interface WorkspaceView {
   workspaceId: string;
   path: string;
   title: string;
-  sessionIds: string[];
-}
-
-export interface WorkspaceFollowFrame {
-  type: 'baseline' | 'upsert' | 'remove' | 'order' | 'archived' | string;
-  value?: { items?: WorkspaceView[]; archivedSessionIds?: string[] };
-  workspace?: WorkspaceView;
-  workspaceId?: string;
-  workspaceIds?: string[];
-  archivedSessionIds?: string[];
+  sessionIds: readonly string[];
 }
 
 // ---------- schedule 定时任务（schedule/catalog 等） ----------

@@ -24,7 +24,6 @@ import type {} from '@deepseek-ai/dsh-permission-presets/remote';
 import type { TypertRemoteMap } from '@deepseek-ai/dsh-typert-protocol';
 import type * as S from '@deepseek-ai/dsh-api-session-controller/types';
 import type * as M from '@deepseek-ai/dsh-api-settings-controller/types';
-import type * as J from '@deepseek-ai/dsh-api-job-controller/types';
 import type { ModelSelectionProjection } from '@deepseek-ai/dsh-agent/types';
 import type * as Schedule from '@deepseek-ai/dsh-schedule/client';
 import type * as W from '@deepseek-ai/dsh-api-workspace-controller/types';
@@ -56,7 +55,8 @@ export type Attachments = Assert<Fits<Mutable<S.SessionAttachmentValue>, UI.Sess
 export type AttachmentRequest = Assert<Fits<Mutable<S.SessionAttachmentRequest>, UI.SessionAttachmentRequest>>;
 export type AttachmentRequestFields = Assert<Fits<keyof UI.SessionAttachmentRequest, keyof S.SessionAttachmentRequest>>;
 export type Settings = Assert<Fits<SettingsDescribeValue, UI.SettingsDescribeValue>>;
-export type Workspace = Assert<Fits<Mutable<W.WorkspaceFollowFrame>, UI.WorkspaceFollowFrame>>;
+export type Workspace = Assert<Fits<W.WorkspaceView, UI.WorkspaceView>>;
+export type PinFields = Assert<Fits<'sessionId', keyof W.WorkspacePinSessionRequest & keyof W.WorkspaceUnpinSessionRequest>>;
 export type History = Assert<Fits<Mutable<S.SessionHistoryRecord>, UI.SessionHistoryRecord>>;
 export type Snapshot = Assert<Fits<Mutable<Omit<Extract<S.SessionFollowFrame, {type: 'snapshot'}>, 'assistantStream' | 'projections'>>, Omit<UI.SessionFollowSnapshot, 'assistantStream' | 'projections'>>>;
 export type SnapshotFields = Assert<Fits<keyof UI.SessionFollowSnapshot, keyof Extract<S.SessionFollowFrame, {type: 'snapshot'}>>>;
@@ -74,10 +74,6 @@ export type Skills = Assert<Fits<Mutable<S.SkillListValue>, UI.SkillListResult>>
 export type ScheduleEntry = Assert<Fits<Mutable<Schedule.ScheduleCatalogEntry>, UI.ScheduleCatalogEntry>>;
 export type ScheduleEdit = Assert<Fits<Mutable<Schedule.ScheduleEditResult>, UI.ScheduleEditResult>>;
 export type ScheduleHistory = Assert<Fits<Mutable<Schedule.ScheduleDeliveryHistoryResult>, UI.ScheduleDeliveryHistoryResult>>;
-export type JobView = Assert<Fits<Mutable<J.JobView>, UI.JobRow>>;
-export type JobListFrame = Assert<Fits<Mutable<J.JobListFrame>, UI.JobListFrame>>;
-export type JobFollowFrame = Assert<Fits<Mutable<J.JobFollowFrame>, UI.JobFollowFrame>>;
-export type JobKillValue = Assert<Fits<Mutable<J.JobKillValue>, UI.JobKillValue>>;
 `;
 
 function createContractProgram(source = contract) {

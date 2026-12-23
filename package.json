@@ -34,6 +34,7 @@
     "@deepseek-ai/dsh-compaction": "0.3.0-rc.5",
     "@deepseek-ai/dsh-deepseek-account": "0.3.0-rc.5",
     "@deepseek-ai/dsh-error": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-file-reference": "0.3.0-rc.5",
     "@deepseek-ai/dsh-fs": "0.3.0-rc.5",
     "@deepseek-ai/dsh-hook-protocol": "0.3.0-rc.5",
     "@deepseek-ai/dsh-jobs": "0.3.0-rc.5",
@@ -68,6 +69,10 @@
     "yaml": "^2.9.1"
   },
   "devDependencies": {
+    "@deepseek-ai/dsh-api-job-controller": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-api-workspace-controller": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-api-workspace-files": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-tool-todo": "0.3.0-rc.5",
     "@types/node": "^24.19.5",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",

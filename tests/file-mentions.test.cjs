@@ -157,3 +157,10 @@ test('formatFileMentionFromPath 能够根据路径与 cwd 生成正确的引用�
     '@"报告（最终）.docx"',
   );
 });
+
+test('共享路径规则支持 UNC 和盘符大小写，跨盘引用及目录标点不丢失', () => {
+  assert.equal(formatFileMentionFromPath('\\\\Server\\Docs\\摘要.docx', '\\\\server\\docs'), '@摘要.docx');
+  assert.equal(formatFileMentionFromPath('c:\\Work\\稿件（定稿）', 'C:\\work', true), '@"稿件（定稿）/"');
+  assert.equal(formatFileMentionFromPath('E:\\归档\\一 月.pdf', 'C:\\work'), '@"E:/归档/一 月.pdf"');
+  assert.equal(formatFileMention({ path: 'bad"name', kind: 'directory' }, true, true), undefined);
+});
