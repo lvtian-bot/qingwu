@@ -92,6 +92,7 @@ function setup(options = {}) {
       const sidebar = useSessionSidebar(
         env.sessions, env.workspaces, new Set(),
         env.currentId ? workspaceOfSession.get(env.currentId) ?? null : null,
+        env.pinnedSessionIds ?? [],
       );
       const actions = useSessionActions({
         sessions: env.sessions, workspaces: env.workspaces, archivedSet: new Set(),
@@ -325,4 +326,27 @@ test("默认五条，关注会话抬升展示数，搜索显示全部匹配结�
   assert.equal(h.sessions(h.render().view).length, 5);
   h.render().sidebar.setSearchText("测试");
   assert.equal(h.sessions(h.render().view).length, 60);
+});
+
+test("旧置顶逆序迁移，中断可续，项目排序与已置顶会话保留", async () => {
+  const key = "qingwu.native.pinned";
+  const h = setup({ pinnedSessionIds: ["s2", "s1"] });
+  h.store.set(key, JSON.stringify({ workspaces: ["w1"], sessions: ["s2", "gone", "s1", "old", "archived", "existing"] }));
+  const { migrateSessionPins } = loadTs("src/renderer/src/native/sidebar-data.ts");
+  const calls = [];
+  await assert.rejects(migrateSessionPins(["existing"], ["archived"], async (id) => {
+    calls.push(id);
+    if (id === "s1") throw new Error("offline");
+    h.render().sidebar.toggleWorkspacePin("w2");
+  }), /offline/);
+  assert.deepEqual(h.saved(key), { workspaces: ["w2", "w1"], sessions: ["s2", "gone", "s1"] });
+  await migrateSessionPins(["old", "existing"], [], async (id) => {
+    calls.push(id);
+    if (id === "gone") throw Object.assign(new Error(), { code: "session/not-found" });
+  });
+  assert.deepEqual(calls, ["old", "s1", "s1", "gone", "s2"]);
+  assert.deepEqual(h.render().sidebar.pinnedSessionsList.map((s) => s.sessionId), ["s2", "s1"]);
+  h.render().sidebar.toggleWorkspacePin("w1");
+  assert.deepEqual(h.saved(key), { workspaces: ["w2"], sessions: [] });
+  await migrateSessionPins([], [], () => assert.fail("不应在取消置顶后再次迁移"));
 });

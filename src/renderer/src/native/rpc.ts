@@ -10,12 +10,13 @@ export async function rpc<T>(endpoint: string, payload: unknown): Promise<T> {
     throw new Error(fallbackTranslate("app.rpc.invalidResult", { endpoint }));
   }
   if (!result.ok) {
-    throw new Error(
+    const error = new Error(
       fallbackTranslate("app.rpc.failed", {
         endpoint,
         detail: `${result.error?.code ?? "unknown"} ${result.error?.message ?? ""}`,
       }),
     );
+    throw Object.assign(error, { code: result.error?.code });
   }
   return result.value;
 }

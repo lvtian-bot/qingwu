@@ -3,6 +3,7 @@
  * 供右侧面板的文件树与预览页共用。线上契约见 protocol.ts 的 workspaceFiles 段
  * （与已安装引擎 @deepseek-ai/dsh-api-workspace-files 的公开 types 出口对齐）。
  */
+import { pathPartsOf, resolveWorkspacePath } from "@deepseek-ai/dsh-util-workspace-path";
 import { rpc, toErrMsg } from "../rpc";
 import {
   Endpoints,
@@ -128,13 +129,7 @@ export function resolveAgainstCwd(
   cwd: string | null | undefined,
   path: string,
 ): string {
-  if (!path) return path;
-  if (/^[a-zA-Z]:[\\/]/.test(path) || path.startsWith("\\\\") || path.startsWith("/"))
-    return path;
-  if (!cwd) return path;
-  const base = cwd.replace(/[\\/]+$/, "");
-  const sep = base.includes("\\") ? "\\" : "/";
-  return `${base}${sep}${path.replace(/^[\\/]+/, "")}`;
+  return path ? resolveWorkspacePath(cwd ?? undefined, path) : path;
 }
 
 /**
@@ -236,14 +231,13 @@ export const naturalNameCollator = new Intl.Collator(undefined, {
 });
 
 export function basename(path: string): string {
-  return path.split(/[\\/]/).filter(Boolean).pop() ?? path;
+  return pathPartsOf(path).name;
 }
 
 /** 路径按原始分隔符拆成目录段与末段（路径标签展示用）。 */
 export function splitPathDisplay(path: string): { dir: string; base: string } {
-  const index = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
-  if (index < 0) return { dir: "", base: path };
-  return { dir: path.slice(0, index + 1), base: path.slice(index + 1) };
+  const { directory: dir, name: base } = pathPartsOf(path);
+  return { dir, base };
 }
 
 // ---------- 预览分类 ----------

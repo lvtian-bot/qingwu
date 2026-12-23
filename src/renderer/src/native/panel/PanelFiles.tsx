@@ -26,7 +26,7 @@ interface DirLevel {
 const entryRank = (entry: WorkspaceDirectoryEntry) =>
   entry.type === "directory" ? 0 : entry.type === "file" ? 1 : 2;
 
-function sortEntries(entries: WorkspaceDirectoryEntry[]): WorkspaceDirectoryEntry[] {
+function sortEntries(entries: readonly WorkspaceDirectoryEntry[]): WorkspaceDirectoryEntry[] {
   return [...entries].sort(
     (a, b) => entryRank(a) - entryRank(b) || naturalNameCollator.compare(a.name, b.name),
   );

@@ -1,5 +1,5 @@
 import type { MessageImageItem } from "./images";
-import type { TodoEntry } from "./TodoPanel";
+import type { TodoEntry } from "./protocol";
 import type {
   AssistantBlockDelta,
   AssistantMessageData,
@@ -812,45 +812,30 @@ function foldEventTurns(events: SessionEvent[]): TurnView[] {
   return views;
 }
 
-/**
- * 当前会话的任务清单（TodoPanel 数据源）。
- * 对齐 DSH 官方 todos 投影：优先 todo/write 事件；兼容旧引擎的 todo_write
- * 工具调用参数；新轮次开始即清空上一轮的清单。
- */
+/** 仅用于没有任务投影的旧会话，倒查当前轮最后一次有效写入。 */
 export function foldTodos(events: SessionEvent[]): TodoEntry[] | null {
   const failedCalls = new Set<string>();
-  for (const event of events) {
-    if (event.type !== "tool/result") continue;
-    const data = event.data as ToolResultEventData | null;
-    const { callId, isError } = extractToolResult(data);
-    if (callId && isError) failedCalls.add(callId);
-  }
-
-  let todos: TodoEntry[] | null = null;
-  for (const event of events) {
-    if (event.type === "turn/start") {
-      todos = null;
-      continue;
-    }
+  for (let i = events.length - 1; i >= 0; i--) {
+    const event = events[i];
+    if (event.type === "turn/start") break;
     if (event.type === "todo/write") {
       const data = event.data as { todos?: TodoEntry[] } | null;
-      if (data && Array.isArray(data.todos)) todos = data.todos;
-      continue;
-    }
-    if (event.type === "tool/call") {
+      if (Array.isArray(data?.todos)) return data.todos;
+    } else if (event.type === "tool/result") {
+      const { callId, isError } = extractToolResult(event.data as ToolResultEventData | null);
+      if (callId && isError) failedCalls.add(callId);
+    } else if (event.type === "tool/call") {
       const data = event.data as ToolCallEventData | null;
-      if (!data || data.name !== "todo_write") continue;
-      if (typeof data.arguments !== "string" || failedCalls.has(data.callId))
-        continue;
+      if (data?.name !== "todo_write" || failedCalls.has(data.callId)) continue;
       try {
         const args = JSON.parse(data.arguments) as { todos?: TodoEntry[] };
-        if (Array.isArray(args.todos)) todos = args.todos;
+        if (Array.isArray(args?.todos)) return args.todos;
       } catch {
-        // 参数非合法 JSON 时跳过该条
+        // 旧日志中的无效参数不覆盖上次成功的结果。
       }
     }
   }
-  return todos;
+  return null;
 }
 
 /**

@@ -3,10 +3,11 @@
  * 对齐官方 @deepseek-ai/dsh-file-reference 与 dsh-client-ui-reference 规范。
  */
 
-export interface FileReferenceCandidate {
-  path: string;
-  kind: 'file' | 'directory';
-}
+import { activeAtToken, formatFileMention as formatMention } from '@deepseek-ai/dsh-file-reference/grammar';
+import type { FileReferenceCandidate } from '@deepseek-ai/dsh-file-reference/types';
+import { pathPartsOf, relativePathUnder } from '@deepseek-ai/dsh-util-workspace-path';
+
+export type { FileReferenceCandidate };
 
 export interface AtTriggerResult {
   active: boolean;
@@ -34,32 +35,15 @@ export function detectAtTrigger(input: string, cursorPos?: number): AtTriggerRes
       ? cursorPos
       : input.length;
 
-  const beforeCursor = input.slice(0, caret);
-
-  // 1. 匹配 @"...
-  const quotedMatch = /(?:^|\s)(@"([^"]*))$/u.exec(beforeCursor);
-  if (quotedMatch?.[1] !== undefined && quotedMatch[2] !== undefined) {
-    const start = caret - quotedMatch[1].length;
+  const token = activeAtToken(input, caret);
+  if (token) {
     return {
       active: true,
-      query: quotedMatch[2],
-      quoted: true,
-      span: { start, end: caret },
+      query: token.query,
+      quoted: token.quoted,
+      span: { start: caret - token.prefix.length, end: caret },
     };
   }
-
-  // 2. 匹配 @...
-  const plainMatch = /(?:^|\s)(@([^\s]*))$/u.exec(beforeCursor);
-  if (plainMatch?.[1] !== undefined && plainMatch[2] !== undefined) {
-    const start = caret - plainMatch[1].length;
-    return {
-      active: true,
-      query: plainMatch[2],
-      quoted: false,
-      span: { start, end: caret },
-    };
-  }
-
   return closed;
 }
 
@@ -79,10 +63,7 @@ export function relativizePathToCwd(rawPath: string, cwd?: string | null): strin
   if (nc && np.toLowerCase() === nc.toLowerCase()) {
     return '.';
   }
-  if (nc && np.toLowerCase().startsWith(nc.toLowerCase() + '/')) {
-    return np.slice(nc.length + 1);
-  }
-  return np;
+  return nc ? relativePathUnder(nc, np) ?? np : np;
 }
 
 /**
@@ -97,23 +78,12 @@ export function formatFileMention(
   preserveQuote = false,
   closeQuote = false,
 ): string | undefined {
-  const path = candidate.kind === 'directory' ? `${candidate.path}/` : candidate.path;
-  // 检查是否包含控制字符或非法字符
-  if (/[\u0000-\u001f\u007f-\u009f"]/u.test(path)) return undefined;
-
-  // 若包含空格或会被 parseUserTextMentions 截断的中英文标点与括号，必须加双引号保护
-  const needsQuote =
-    preserveQuote ||
-    /\s/u.test(path) ||
-    /[，。！？、；：“”‘’（）()]/u.test(path);
-  if (!needsQuote) {
-    return `@${path}`;
-  }
-
-  if (candidate.kind === 'directory' && !closeQuote) {
-    return `@"${path}`;
-  }
-  return `@"${path}"`;
+  // 青梧的消息分段会在标点处截断，拖放目录时也需要闭合引号。
+  const quoted = preserveQuote || /[，。！？、；：“”‘’（）()]/u.test(candidate.path);
+  const mention = formatMention(candidate, quoted);
+  return closeQuote && candidate.kind === 'directory' && mention?.startsWith('@"')
+    ? mention + '"'
+    : mention;
 }
 
 /**
@@ -189,7 +159,7 @@ export function parseUserTextMentions(text: string): UserTextSegment[] {
 
     const isDir = rawPath.endsWith('/') || rawPath.endsWith('\\');
     const cleanPath = isDir ? rawPath.slice(0, -1) : rawPath;
-    const baseName = cleanPath.split(/[\\/]/).filter(Boolean).pop() ?? cleanPath;
+    const baseName = pathPartsOf(cleanPath).name;
     const display = isDir ? `${baseName}/` : baseName;
 
     segments.push({

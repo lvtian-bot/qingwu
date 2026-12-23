@@ -3,6 +3,7 @@
  * 任务清单），未知工具回退通用 JSON 视图。数据结构依据本机真实会话日志实测。
  */
 import { useEffect, useMemo, useState } from 'react';
+import { relativePathUnder } from '@deepseek-ai/dsh-util-workspace-path';
 import { diffLines } from 'diff';
 import { useT } from '../i18n';
 import type {
@@ -32,13 +33,7 @@ export interface ToolItem {
 /** 相对 cwd 显示路径，跨盘符等无法相对化时回退原路径。 */
 function relPath(p: string, cwd?: string): string {
   if (!cwd) return p;
-  const norm = (s: string) => s.replace(/\\/g, '/').replace(/\/+$/, '');
-  const np = norm(p);
-  const nc = norm(cwd);
-  if (nc && np.toLowerCase().startsWith(nc.toLowerCase() + '/')) {
-    return np.slice(nc.length + 1);
-  }
-  return p;
+  return relativePathUnder(cwd, p.replace(/\\/g, '/').replace(/\/+$/, '')) ?? p;
 }
 
 /** pwsh 结果尾部 “[exit code: N]” → N；无则 null。 */

@@ -1,11 +1,7 @@
 import { useId, useState } from "react";
 import type { Translate } from "../i18n/core";
 import { useT } from "../i18n";
-
-export interface TodoEntry {
-  content: string;
-  status: string;
-}
+import type { TodoEntry } from "./protocol";
 
 /** 官方 checklist 图标（两圆环 + 两横线） */
 export function IconChecklistOutline14({ size = 14 }: { size?: number }) {

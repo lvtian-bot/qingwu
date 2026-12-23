@@ -53,29 +53,47 @@ export function requiredSessionCount(
   return required;
 }
 
-export interface PinnedData {
-  workspaces: string[];
-  sessions: string[];
+/** 旧版本把项目与会话置顶放在同一个键中。迁移期间两者分别更新。 */
+export function loadPinnedData(): { workspaces: string[]; sessions: string[] } {
+  try {
+    const data = JSON.parse(localStorage.getItem(PINNED_STORAGE_KEY) ?? "null");
+    const ids = (value: unknown) => Array.isArray(value)
+      ? value.filter((id): id is string => typeof id === "string" && id.length > 0)
+      : [];
+    return { workspaces: ids(data?.workspaces), sessions: ids(data?.sessions) };
+  } catch {
+    return { workspaces: [], sessions: [] };
+  }
 }
 
-export function loadPinnedData(): PinnedData {
+export function savePinnedWorkspaces(workspaces: string[]) {
   try {
-    const raw = localStorage.getItem(PINNED_STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      return {
-        workspaces: Array.isArray(parsed?.workspaces) ? parsed.workspaces : [],
-        sessions: Array.isArray(parsed?.sessions) ? parsed.sessions : [],
-      };
+    const { sessions } = loadPinnedData();
+    localStorage.setItem(PINNED_STORAGE_KEY, JSON.stringify({ workspaces, sessions }));
+  } catch {}
+}
+
+/** 引擎把新置顶放在最前面。逆序逐条迁移，断线重试时不重复提交已完成项。 */
+export async function migrateSessionPins(
+  pinned: readonly string[],
+  archived: readonly string[],
+  pin: (id: string) => Promise<unknown>,
+) {
+  const pending = [...new Set(loadPinnedData().sessions)];
+  const skip = new Set([...pinned, ...archived]);
+  while (pending.length) {
+    const id = pending[pending.length - 1];
+    if (!skip.has(id)) {
+      try {
+        await pin(id);
+      } catch (error) {
+        if ((error as { code?: string })?.code !== "session/not-found") throw error;
+      }
     }
-  } catch {}
-  return { workspaces: [], sessions: [] };
-}
-
-export function savePinnedData(data: PinnedData) {
-  try {
-    localStorage.setItem(PINNED_STORAGE_KEY, JSON.stringify(data));
-  } catch {}
+    pending.pop();
+    const { workspaces } = loadPinnedData();
+    localStorage.setItem(PINNED_STORAGE_KEY, JSON.stringify({ workspaces, sessions: pending }));
+  }
 }
 
 export function loadCollapsedSections(): Set<SidebarSectionKey> {
@@ -152,7 +170,7 @@ export function upsertWorkspace(
  */
 export function orderWorkspaces(
   prev: WorkspaceView[],
-  workspaceIds: string[],
+  workspaceIds: readonly string[],
 ): WorkspaceView[] {
   const rank = new Map(workspaceIds.map((id, index) => [id, index]));
   return [...prev].sort((a, b) => {
