@@ -416,6 +416,108 @@ test("会话流错误和提前结束解除初始加载，返回空白页同样�
   }
 });
 
+test("队列图片进入对话后复用同一附件，跨会话不复用且忽略迟到回执", async (t) => {
+  const h = hookHarness();
+  const calls = [];
+  const { useMessageImage } = loadTs("src/renderer/src/native/images.tsx", {
+    react: h.react,
+    "./rpc": {
+      rpc(endpoint, { request }) {
+        assert.equal(endpoint, "session/attachment");
+        const pending = deferred();
+        calls.push({ request, ...pending });
+        return pending.promise;
+      },
+    },
+  });
+  const attachment = { attachmentId: "pic", mediaType: "image/png", bytes: 1, width: 1, height: 1 };
+  const render = (session) => h.render(() => useMessageImage({ attachment }, session));
+  render("A");
+  h.commit();
+  assert.deepEqual(calls[0].request, { sessionId: "A", attachment });
+  calls[0].resolve({ data: "YQ==", attachment });
+  await tick();
+  const url = render("A").src;
+  assert.ok(url);
+  t.after(() => URL.revokeObjectURL(url));
+  h.unmount();
+  assert.equal(render("B").src, null);
+  h.commit();
+  assert.equal(render("A").src, url);
+  h.commit();
+  calls[1].reject(new Error("已离开会话"));
+  await tick();
+  assert.deepEqual(render("A"), { src: url, error: false });
+  assert.equal(calls.length, 2);
+});
+
+test("重连按引擎生成的压实记录恢复输出，跳号后重新获取基线", async () => {
+  const { AssistantStreamAccumulator } = require("@deepseek-ai/dsh-llm/assistant-stream");
+  const acc = new AssistantStreamAccumulator();
+  for (const [index, text] of ["思考", "答", "案"].entries()) {
+    acc.push({ time: 20 + index, chunk: {
+      type: index ? "text-delta" : "reasoning-delta", index: index ? 1 : 0, text,
+    } });
+  }
+  const h = streamHarness();
+  await h.connect();
+  h.emit("A", {
+    type: "snapshot", cursor: 10, records: [], hasMore: false,
+    assistantStream: { revision: 3, activeAttempt: { stream: acc.snapshot() } },
+  });
+  assert.equal(h.render().liveReasoning, "思考");
+  assert.equal(h.render().draft, "答案");
+  h.emit("A", { type: "assistant-stream", frame: {
+    type: "chunk", revision: 5, chunk: { type: "text-delta", index: 1, text: "不应拼接" },
+  } });
+  assert.equal(h.render().draft, "");
+  assert.equal(h.opens.length, 2);
+  assert.deepEqual(h.cancelled, ["A"]);
+  h.opens[1].resolve("new");
+  await tick();
+  h.snapshot("new", 12);
+  assert.equal(h.render().loadingHistory, false);
+});
+
+test("重连以引擎收件箱为准，排队、插话、回显和翻页使用同一快照", async () => {
+  const h = streamHarness();
+  await h.connect();
+  const message = (id) => ({
+    id, source: { kind: "user", rpcId: id }, content: [{ type: "text", text: id }],
+  });
+  const splice = (seq, start, removedCount, ...inserted) => ({
+    type: "event",
+    event: { seq, type: "agent/inbox/spliced", data: { target: "next-turn", start, removedCount, inserted } },
+  });
+  const ids = () => h.render().queue.map((item) => item.id);
+  const inbox = {
+    "next-turn": [{ id: "plugin", source: { kind: "plugin" } }, message("old"), message("new")],
+    "next-step": [message("steer")],
+  };
+  const records = [splice(10, 2, 0, message("new"))];
+  const snapshot = (value) => h.emit("A", {
+    type: "snapshot", records, cursor: 10, hasMore: true,
+    projections: { asOfSeq: 10, values: { inbox: value } },
+  });
+  h.render().pushEcho({ rpcId: "old" });
+  snapshot(inbox);
+  assert.deepEqual(ids(), ["old", "new", "steer"]);
+  assert.deepEqual(h.render().echoes, []);
+  const page = h.render().loadOlderHistory();
+  h.emit("A", splice(11, 1, 1, message("edited")));
+  h.pages[0].resolve({ records: [splice(2, 0, 0, message("old"))], hasMore: false });
+  await page;
+  assert.deepEqual(ids(), ["edited", "new", "steer"]);
+  assert.equal(inbox["next-turn"][1].id, "old");
+  snapshot({ "next-turn": [], "next-step": [] });
+  assert.deepEqual(ids(), []);
+  snapshot({ "next-turn": [] });
+  assert.deepEqual(ids(), ["new"]);
+  snapshot(inbox);
+  await h.connect("B");
+  assert.deepEqual(ids(), []);
+});
+
 test("任务清单用完整投影开场，实时整表替换，翻页与过期会话不能覆盖它", async () => {
   const h = streamHarness();
   await h.connect();

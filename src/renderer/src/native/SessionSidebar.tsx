@@ -165,7 +165,7 @@ export function useSessionSidebar(
    */
   const previousWorkspaceIdsRef = useRef(new Set<string>());
   const workspaceIdSet = useMemo(
-    () => new Set(workspaces.map((ws) => ws.workspaceId)),
+    () => new Set<string>(workspaces.map((ws) => ws.workspaceId)),
     [workspaces],
   );
   useEffect(() => {
@@ -210,7 +210,7 @@ export function useSessionSidebar(
   }, [visibleSessions, searchText, t]);
 
   const filteredSessionById = useMemo(
-    () => new Map(filteredVisibleSessions.map((s) => [s.sessionId, s])),
+    () => new Map<string, SessionSummary>(filteredVisibleSessions.map((s) => [s.sessionId, s])),
     [filteredVisibleSessions],
   );
 
@@ -246,7 +246,7 @@ export function useSessionSidebar(
 
   // 1. 置顶项目（保持置顶时间倒序）
   const pinnedWorkspaces = useMemo(() => {
-    const wsMap = new Map(workspaces.map((w) => [w.workspaceId, w]));
+    const wsMap = new Map<string, WorkspaceView>(workspaces.map((w) => [w.workspaceId, w]));
     return pinnedWorkspaceIds
       .map((id) => wsMap.get(id))
       .filter((w): w is WorkspaceView => Boolean(w));
@@ -432,7 +432,7 @@ export function SessionSidebar({
       handleDragEnd();
       return;
     }
-    const pinnedIds = pinnedWorkspaces.map((w) => w.workspaceId);
+    const pinnedIds: string[] = pinnedWorkspaces.map((w) => w.workspaceId);
     if (!pinnedIds.includes(dragWsId) || !pinnedIds.includes(targetWsId)) {
       handleDragEnd();
       return;
@@ -458,7 +458,7 @@ export function SessionSidebar({
       handleDragEnd();
       return;
     }
-    const normalIds = normalWorkspaces.map((w) => w.workspaceId);
+    const normalIds: string[] = normalWorkspaces.map((w) => w.workspaceId);
     if (!normalIds.includes(dragWsId) || !normalIds.includes(targetWsId)) {
       handleDragEnd();
       return;

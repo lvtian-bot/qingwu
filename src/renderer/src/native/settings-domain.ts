@@ -24,11 +24,13 @@ export interface ProviderRow {
 }
 
 /** 自定义服务商与自声明路由的模型清单条目。 */
-export interface CustomModelEntry {
+export type CustomModelEntry = {
   id: string;
   name?: string;
   reasoning?: boolean;
-}
+};
+
+export type ProviderDraft = Record<string, SettingsNamespaceView["value"]>;
 
 export const ROUTE_PATTERN = /^[a-z][a-z0-9-]*$/;
 
@@ -96,12 +98,12 @@ export function familyOf(settingsNs: string): "deepseek" | "pi-ai" | "unknown" {
 export function userSubtreeAt(
   view: SettingsNamespaceView | undefined,
   path: string[],
-): Record<string, unknown> {
+): ProviderDraft {
   const node = valueAtPath(view?.user, path);
   if (typeof node !== "object" || node === null || Array.isArray(node)) {
     return {};
   }
-  return structuredClone(node) as Record<string, unknown>;
+  return structuredClone(node) as ProviderDraft;
 }
 
 /**
@@ -110,8 +112,8 @@ export function userSubtreeAt(
  */
 export function pathOps(
   base: string[],
-  before: Record<string, unknown>,
-  after: Record<string, unknown>,
+  before: ProviderDraft,
+  after: ProviderDraft,
 ): SettingsPathOp[] {
   const ops: SettingsPathOp[] = [];
   for (const [key, value] of Object.entries(after)) {

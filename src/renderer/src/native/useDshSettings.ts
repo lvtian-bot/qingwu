@@ -30,7 +30,7 @@ export function useDshSettings(): DshSettingsController {
   // 读取 DSH Settings (命名空间)：权限预设 + 新会话默认模型
   const loadSettings = useCallback(async () => {
     try {
-      const res = await rpc<SettingsDescribeValue>(
+      const res = await rpc(
         Endpoints.settingsDescribe,
         {},
       );

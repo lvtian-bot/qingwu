@@ -1,3 +1,4 @@
+import type { RemoteStreamServerMessage } from "@deepseek-ai/dsh-api-gateway/stream-protocol";
 import type { DshRpcError, DshRpcResult } from "./types";
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -33,10 +34,10 @@ export function parseDshResponse(
   throw new Error("引擎响应结果不合法");
 }
 
+// 兼容未携带 details 的错误帧，仍检查 code 和 message。
 export type DshStreamMessage =
-  | { type: "item"; streamId: string; value?: unknown }
-  | { type: "error"; streamId: string; error: DshRpcError }
-  | { type: "end"; streamId: string };
+  | Exclude<RemoteStreamServerMessage, { type: "error" }>
+  | { type: "error"; streamId: string; error: DshRpcError };
 
 /** 拒绝未知帧种类和缺失的错误字段，避免把畸形控制帧当业务 item 转发。 */
 export function parseDshStreamMessage(value: unknown): DshStreamMessage {

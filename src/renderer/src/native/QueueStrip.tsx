@@ -1,9 +1,8 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useT } from "../i18n";
 import type { QueuedItem } from "./events";
-import { Endpoints, type QueueAction, type SessionAttachmentRequest, type SessionAttachmentResult } from "./protocol";
-import { base64ToBlobUrl, type MessageImageItem } from "./images";
-import { rpc } from "./rpc";
+import type { QueueAction } from "./protocol";
+import { useMessageImage, type MessageImageItem } from "./images";
 import {
   QueueBubbleIcon,
   QueueCheckIcon,
@@ -13,9 +12,6 @@ import {
   QueueTrashIcon,
 } from "./native-icons";
 
-/** 缩略图缓存 */
-const queueThumbCache = new Map<string, string>();
-
 function QueueImageThumb({
   image,
   sessionId,
@@ -24,42 +20,7 @@ function QueueImageThumb({
   sessionId?: string | null;
 }) {
   const t = useT();
-  const attachmentId = image.attachment?.attachmentId;
-  const [src, setSrc] = useState<string | null>(image.url ?? null);
-
-  useEffect(() => {
-    if (image.url) {
-      setSrc(image.url);
-      return;
-    }
-    const attachment = image.attachment;
-    if (!attachment || !sessionId) return;
-    const cacheKey = `${sessionId}:${attachment.attachmentId}`;
-    const cached = queueThumbCache.get(cacheKey);
-    if (cached) {
-      setSrc(cached);
-      return;
-    }
-
-    let active = true;
-    const request: SessionAttachmentRequest = { sessionId, attachment };
-    rpc<SessionAttachmentResult>(Endpoints.sessionAttachment, { request })
-      .then((res) => {
-        if (!active) return;
-        const blobUrl = base64ToBlobUrl(
-          res.data,
-          res.attachment?.mediaType || "image/png",
-        );
-        queueThumbCache.set(cacheKey, blobUrl);
-        setSrc(blobUrl);
-      })
-      .catch(() => {});
-
-    return () => {
-      active = false;
-    };
-  }, [image.url, attachmentId, sessionId]);
-
+  const { src } = useMessageImage(image, sessionId);
   if (!src) return <span className="native-queue-thumb-placeholder" />;
   return (
     <img

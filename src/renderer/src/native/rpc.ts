@@ -1,10 +1,13 @@
-import type { DshRpcResult } from "../../../shared/types";
+import type { RemoteArgs, RpcEndpoint, RpcValue } from "../../../shared/dsh-remote";
 import { fallbackTranslate } from "../i18n";
+
 const qingwu = window.qingwu;
 
-export async function rpc<T>(endpoint: string, payload: unknown): Promise<T> {
-  const result = (await qingwu.dshCall(endpoint, payload)) as
-    DshRpcResult<T> | undefined;
+export async function rpc<K extends RpcEndpoint>(
+  endpoint: K,
+  payload: RemoteArgs<K>,
+): Promise<RpcValue<K>> {
+  const result = await qingwu.dshCall(endpoint, payload);
   if (!result || typeof result.ok !== "boolean") {
     // rpc 为非组件模块，按系统语言静态取词（跟随系统用户与应用语言一致）。
     throw new Error(fallbackTranslate("app.rpc.invalidResult", { endpoint }));

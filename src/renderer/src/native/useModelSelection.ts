@@ -15,7 +15,6 @@ import {
   type PermissionSelect,
   type PresetOption,
   type SessionSummary,
-  type SettingsDescribeValue,
 } from "./protocol";
 import { rpc, toErrMsg } from "./rpc";
 
@@ -49,7 +48,7 @@ export function useModelSelection({
   // 模型目录与界面生命周期解耦，失败静默降级（选择器显示目录不可用）
   const refreshModelCatalog = useCallback(async () => {
     try {
-      setModelCatalog(await rpc<ModelCatalog>(Endpoints.modelsCatalog, {}));
+      setModelCatalog(await rpc(Endpoints.modelsCatalog, {}));
     } catch {
       // 刷新失败保留现有目录；首次加载失败时维持空目录兜底
     }
@@ -63,7 +62,7 @@ export function useModelSelection({
   const refreshPermissionCatalog = useCallback(async () => {
     try {
       setPermissionCatalog(
-        await rpc<PermissionCatalog>(Endpoints.permissionPresetsCatalog, {}),
+        await rpc(Endpoints.permissionPresetsCatalog, {}),
       );
     } catch {
       // 失败保留现有目录，依赖内置 DEFAULT_PERMISSION_OPTIONS 兜底
@@ -94,7 +93,7 @@ export function useModelSelection({
   /** 读取新会话默认权限（settings/describe 的 permission 命名空间）。 */
   const refreshDefaultPermission = useCallback(async () => {
     try {
-      const described = await rpc<SettingsDescribeValue>(
+      const described = await rpc(
         Endpoints.settingsDescribe,
         {},
       );

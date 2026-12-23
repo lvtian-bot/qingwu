@@ -1,3 +1,5 @@
+import type { RemoteEventResult } from "@deepseek-ai/dsh-api-gateway/stream-protocol";
+import type { RemoteArgs, RpcEndpoint, RpcValue, StreamEndpoint } from "./dsh-remote";
 import type { UiLanguage } from "./i18n-core";
 import type { MenuName, MenuStateContext } from "./menu-data";
 
@@ -190,9 +192,9 @@ export interface QingwuApi {
   onOpenSettings: (listener: () => void) => () => void;
 
   /** 调用引擎一元 RPC（POST /api/<endpoint>，如 'session/list'），主进程铸造 rpcId 并包信封。 */
-  dshCall: (endpoint: string, payload: unknown) => Promise<DshRpcResult<unknown>>;
+  dshCall: <K extends RpcEndpoint>(endpoint: K, payload: RemoteArgs<K>) => Promise<DshRpcResult<RpcValue<K>>>;
   /** 在 remote.mux 上打开一条逻辑流（如 '$events'、'session/follow'），返回 streamId。 */
-  dshStreamOpen: (endpoint: string, payload: unknown) => Promise<string>;
+  dshStreamOpen: <K extends StreamEndpoint>(endpoint: K, payload: RemoteArgs<K>) => Promise<string>;
   /** 取消一条逻辑流。 */
   dshStreamCancel: (streamId: string) => void;
   /** 订阅逻辑流下行项（item/error/end 统一投递），返回取消函数。 */
@@ -201,7 +203,7 @@ export interface QingwuApi {
   dshEventResult: (
     clientId: string,
     eventId: string,
-    outcome: unknown
+    outcome: RemoteEventResult["outcome"]
   ) => Promise<DshRpcResult<unknown>>;
 
   /** 查询当前引擎通信连接状态。 */

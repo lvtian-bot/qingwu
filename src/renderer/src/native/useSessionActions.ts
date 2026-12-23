@@ -91,7 +91,7 @@ export function useSessionActions({
       if (wsId) onWorkspaceSessionCreated(wsId);
       return reusable.sessionId;
     }
-    const value = await rpc<{ sessionId: string }>(Endpoints.sessionCreate, {
+    const value = await rpc(Endpoints.sessionCreate, {
       request: wsId ? { workspaceId: wsId } : {},
     });
     await refreshSessions();
@@ -115,9 +115,9 @@ export function useSessionActions({
 
   /** 选目录并注册工作区；用户取消返回 null。 */
   const addWorkspace = async (): Promise<string | null> => {
-    const picked = await rpc<string | null>(Endpoints.directoryPickerPick, {});
+    const picked = await rpc(Endpoints.directoryPickerPick, {});
     if (!picked) return null;
-    const created = await rpc<{ workspace: WorkspaceView; created: boolean }>(
+    const created = await rpc(
       Endpoints.workspaceCreate,
       { request: { path: picked } },
     );
@@ -166,7 +166,7 @@ export function useSessionActions({
   const handleWorkspaceReorder = useCallback(
     async (workspaceId: string, beforeWorkspaceId?: string) => {
       try {
-        const result = await rpc<{ workspaceIds: string[] }>(
+        const result = await rpc(
           Endpoints.workspaceInsertBefore,
           {
             request: {
@@ -263,7 +263,7 @@ export function useSessionActions({
    */
   const handleSessionFork = async (sessionId: string, atSeq: number) => {
     try {
-      const value = await rpc<{ sessionId: string }>(Endpoints.sessionFork, {
+      const value = await rpc(Endpoints.sessionFork, {
         request: { sessionId, atSeq },
       });
       const childId = value.sessionId;

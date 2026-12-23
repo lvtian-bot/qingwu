@@ -1,30 +1,27 @@
 import type { MessageImageItem } from "./images";
-import type { TodoEntry } from "./protocol";
 import type {
-  AssistantBlockDelta,
   AssistantMessageData,
   AssistantStreamRecord,
   CommandDoneEventData,
   CommandRunEventData,
-  CompactionCheckpointSource,
   CompactionLifecycleEventData,
   CompactionSummaryEventData,
-  ImageAttachmentRef,
   InboxMessage,
+  InboxState,
   InboxSplicedEventData,
   SessionEvent,
+  TodoEntry,
   ToolCallEventData,
   ToolResultEventData,
 } from "./protocol";
 import type { ToolItem } from "./ToolCard";
 import { deriveTurnTokenUsage } from "@deepseek-ai/dsh-token-meter/client";
 import type { TurnTokenUsage } from "@deepseek-ai/dsh-token-meter/client";
-
-/** 压缩替换检查点的来源标识（引擎写入的 user/message source.kind）。 */
-const COMPACT_CHECKPOINT_KIND = "compact-checkpoint";
+import { isCompactCheckpointSource } from "@deepseek-ai/dsh-compaction/checkpoint";
+import { expandAssistantStream } from "@deepseek-ai/dsh-llm/assistant-stream";
 
 /** 按块类型提取可展示文本（text / reasoning 块均携带 text 字段）。 */
-function textOf(content: unknown[], blockType: "text" | "reasoning"): string {
+function textOf(content: readonly unknown[], blockType: "text" | "reasoning"): string {
   return content
     .filter(
       (block): block is { type: string; text: string } =>
@@ -37,46 +34,41 @@ function textOf(content: unknown[], blockType: "text" | "reasoning"): string {
     .join("");
 }
 
+/** 对话和队列共用同一份消息内容。图片回读须原样保留完整的附件引用。 */
+function userContent(content: InboxMessage["content"] = []) {
+  const images: MessageImageItem[] = [];
+  for (const block of content) {
+    if (block?.type === "image" && typeof block.attachment?.attachmentId === "string") {
+      images.push({ attachment: block.attachment });
+    }
+  }
+  return { text: textOf(content, "text"), images: images.length ? images : undefined };
+}
+
 /**
  * 把重连基线里的压实记录展开回逐条增量。
  * 引擎（0.1.5 起）不再把过程内增量写进日志，中途切回正在输出的会话时，
  * 「已经写了一段的文本」和「已经想了一段的推理」只能从开场基线的压实记录还原。
  */
-export function expandStreamRecords(
-  records: AssistantStreamRecord[],
-): AssistantBlockDelta[] {
-  const deltas: AssistantBlockDelta[] = [];
-  for (const record of records) {
-    if (!record || typeof record !== "object") continue;
-    if (record.type === "chunk") {
-      if (record.chunk) deltas.push(record.chunk);
-      continue;
-    }
-    const members =
-      record.type === "tool-call-chunks" ? record.args : record.texts;
-    if (!Array.isArray(members)) continue;
-    members.forEach((member) => {
-      if (typeof member !== "string") return;
-      if (record.type === "text-chunks") {
-        deltas.push({ type: "text-delta", index: record.index, text: member });
-      } else if (record.type === "reasoning-chunks") {
-        deltas.push({
-          type: "reasoning-delta",
-          index: record.index,
-          text: member,
-        });
-      } else {
-        deltas.push({
-          type: "tool-call-delta",
-          index: record.index,
-          id: record.id,
-          ...(record.name ? { name: record.name } : {}),
-          argumentsDelta: member,
-        });
-      }
-    });
+export function expandStreamRecords(records: readonly AssistantStreamRecord[]) {
+  try {
+    return expandAssistantStream(records).map(({ chunk }) => chunk);
+  } catch {
+    // 兼容缺少时间的记录，逐条恢复，避免一条损坏记录遮掉全部正文。
   }
-  return deltas;
+  return records.flatMap((record) => {
+    try {
+      if (record.type === "chunk") {
+        return expandAssistantStream([{ ...record, time: record.time ?? 0 }]).map(({ chunk }) => chunk);
+      }
+      const members = record.type === "tool-call-chunks" ? record.args : record.texts;
+      const dt = record.dt ?? members.slice(1).map(() => 0);
+      return expandAssistantStream([{ ...record, time0: record.time0 ?? 0, dt }]).map(({ chunk }) => chunk);
+    } catch {
+      // 损坏的单条记录不影响后续正文和最终落库的消息。
+      return [];
+    }
+  });
 }
 
 /** 从 tool/result 事件中提取调用标识、结果文本与失败标记（对齐 DSH 标准结构并兼容旧格式）。 */
@@ -355,10 +347,7 @@ function firstVisibleChunkTime(
 
 /** 答复消息事件里的 provider/model 路由（缺源头或空串时不返回）。 */
 function messageRoute(data: AssistantMessageData | null | undefined) {
-  const message = data?.message as
-    | { source?: { provider?: unknown; model?: unknown } }
-    | undefined;
-  const source = message?.source;
+  const source = data?.message?.source;
   const provider = typeof source?.provider === "string" ? source.provider : "";
   const model = typeof source?.model === "string" ? source.model : "";
   return provider && model ? { provider, model } : undefined;
@@ -401,10 +390,7 @@ function deriveTurnMetrics(
   let prevTime: number | null = null;
   for (const event of events) {
     if (event.type === "assistant/message") {
-      const data = event.data as (AssistantMessageData & {
-        usage?: { outputTokens?: unknown };
-        stream?: AssistantStreamRecord[];
-      }) | null;
+      const data = event.data as AssistantMessageData | null;
       const firstChunk = firstVisibleChunkTime(data?.stream);
       if (firstChunk !== undefined) {
         if (prevTime !== null && event.seq === answerSeq) {
@@ -567,15 +553,11 @@ function foldEventTurns(events: SessionEvent[]): TurnView[] {
     }
     if (slice !== null) slice.push(event);
     if (event.type === "user/message") {
-      const data = event.data as {
-        source?: { kind: string };
-        content?: unknown[];
-      } | null;
+      const data = event.data as InboxMessage | null;
       // 压缩替换检查点：它不是用户输入，而是压缩完成时留在日志里的标记。
       // 收下它的 seq 供压缩摘要回填时序，同时绝不渲染成用户消息气泡。
-      if (data?.source?.kind === COMPACT_CHECKPOINT_KIND) {
-        const compactionId = (data.source as CompactionCheckpointSource)
-          .compactionId;
+      if (data?.source && isCompactCheckpointSource(data.source)) {
+        const compactionId = data.source.compactionId;
         if (typeof compactionId === "string") {
           checkpoints.set(compactionId, event);
         }
@@ -585,26 +567,10 @@ function foldEventTurns(events: SessionEvent[]): TurnView[] {
         const eventTurn = (event.data as { turn?: number } | null)?.turn;
         if (typeof eventTurn === "number") turn = eventTurn;
         lastUserTime = event.time;
-        const images: MessageImageItem[] = [];
-        for (const block of data.content) {
-          if (
-            typeof block === "object" &&
-            block !== null &&
-            (block as { type: unknown }).type === "image"
-          ) {
-            const att = (block as { attachment?: ImageAttachmentRef })
-              .attachment;
-            // 整条引用原样保留：回读时引擎按 ID、格式、字节数、宽高逐项核对。
-            if (att && typeof att.attachmentId === "string") {
-              images.push({ attachment: att });
-            }
-          }
-        }
         items.push({
           kind: "user",
           key: `u-${event.seq}`,
-          text: textOf(data.content, "text"),
-          images: images.length > 0 ? images : undefined,
+          ...userContent(data.content),
           time: event.time,
           turn,
         });
@@ -855,22 +821,31 @@ export interface QueuedItem {
   target?: "queue" | "transcript";
 }
 
-/**
- * 从日志事件折出当前待发送队列。
- *
- * inbox 变更以 durable 事件 `agent/inbox/spliced` 记录（target/start/removedCount/inserted），
- * 因此无需额外订阅控制流即可在切换会话、重连后重建队列。
- * 只保留人提交的消息（source.kind === 'user'），跳过插件注入的上下文消息。
- */
-export function foldQueue(events: SessionEvent[]): {
+/** 只接受两条队列都齐全的投影。保留插件消息占位，应用增量后再筛选用户消息。 */
+export function isInbox(value: unknown): value is InboxState {
+  if (!value || typeof value !== "object") return false;
+  const inbox = value as Partial<InboxState>;
+  return [inbox["next-turn"], inbox["next-step"]].every(
+    (list) => Array.isArray(list) && list.every((message) =>
+      typeof message?.id === "string" && (message.source?.kind !== "user" || Array.isArray(message.content)),
+    ),
+  );
+}
+
+/** 快照已包含截至 cursor 的全部变更。缺少投影时才从历史窗口重建。 */
+export function foldQueue(
+  events: SessionEvent[],
+  baseline?: { inbox: InboxState; cursor: number },
+): {
   queue: QueuedItem[];
   rpcIds: Set<string>;
 } {
-  const lists: Record<"next-turn" | "next-step", InboxMessage[]> = {
-    "next-turn": [],
-    "next-step": [],
+  const lists: Record<keyof InboxState, InboxMessage[]> = {
+    "next-turn": [...(baseline?.inbox["next-turn"] ?? [])],
+    "next-step": [...(baseline?.inbox["next-step"] ?? [])],
   };
   for (const event of events) {
+    if (baseline && event.seq <= baseline.cursor) continue;
     if (event.type !== "agent/inbox/spliced") continue;
     const data = event.data as InboxSplicedEventData | null;
     if (!data || (data.target !== "next-turn" && data.target !== "next-step")) {
@@ -888,31 +863,13 @@ export function foldQueue(events: SessionEvent[]): {
   for (const placement of ["next-turn", "next-step"] as const) {
     for (const message of lists[placement]) {
       if (message.source?.kind !== "user") continue;
-      const rpcId = message.source.rpcId;
+      const rpcId = "rpcId" in message.source ? message.source.rpcId : undefined;
       if (typeof rpcId === "string") rpcIds.add(rpcId);
-      const images: MessageImageItem[] = [];
-      if (Array.isArray(message.content)) {
-        for (const block of message.content) {
-          if (
-            typeof block === "object" &&
-            block !== null &&
-            (block as { type: unknown }).type === "image"
-          ) {
-            const att = (block as { attachment?: ImageAttachmentRef })
-              .attachment;
-            // 整条引用原样保留：回读时引擎按 ID、格式、字节数、宽高逐项核对。
-            if (att && typeof att.attachmentId === "string") {
-              images.push({ attachment: att });
-            }
-          }
-        }
-      }
       queue.push({
         id: message.id ?? `${placement}-${queue.length}`,
         rpcId: typeof rpcId === "string" ? rpcId : undefined,
         placement,
-        text: textOf(message.content ?? [], "text"),
-        images: images.length > 0 ? images : undefined,
+        ...userContent(message.content),
       });
     }
   }
