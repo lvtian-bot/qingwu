@@ -199,7 +199,7 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
-function permissionHarness() {
+function selectionHarness() {
   const h = hookHarness();
   const catalog = deferred();
   const calls = [];
@@ -216,12 +216,17 @@ function permissionHarness() {
       },
     },
   });
-  const sessions = [
-    { sessionId: "A", projections: { values: { permissions: { currentValue: "custom" } } } },
-    { sessionId: "B", projections: { values: { permissions: {} } } },
-  ];
+  const sessions = new Map([
+    ["A", { sessionId: "A", projections: { values: {
+      permissions: { currentValue: "custom" }, modelSelection: { next: { model: "a" } },
+    } } }],
+    ["B", { sessionId: "B", projections: { values: {
+      permissions: {}, modelSelection: { lastUsed: { model: "b" } },
+    } } }],
+  ]);
   function render(currentId = null) {
-    const result = h.render(() => useModelSelection({ sessions, currentId }));
+    const currentSession = sessions.get(currentId) ?? null;
+    const result = h.render(() => useModelSelection({ currentSession, currentId }));
     h.commit();
     return result;
   }
@@ -229,8 +234,19 @@ function permissionHarness() {
   return { render, catalog, calls };
 }
 
+test("切换会话时模型跟随当前摘要，摘要尚未返回时不借用空白页选择", async () => {
+  const { render, catalog } = selectionHarness();
+  catalog.resolve({ options: [], defaultOptions: [] });
+  await tick();
+  render().handleModelPick({ model: "draft" });
+  assert.equal(render("A").currentModelSelection.model, "a");
+  assert.equal(render("B").currentModelSelection.model, "b");
+  assert.equal(render("missing").currentModelSelection, null);
+  assert.equal(render().currentModelSelection.model, "draft");
+});
+
 test("会话和空白页分别使用权限目录的两组选项，目录返回不重读默认设置", async () => {
-  const { render, catalog, calls } = permissionHarness();
+  const { render, catalog, calls } = selectionHarness();
   await tick();
   assert.equal(render().currentPermission.currentValue, "read-only");
   const options = [{ value: "custom", name: "自定义" }];
@@ -256,7 +272,7 @@ test("会话和空白页分别使用权限目录的两组选项，目录返回�
 
 test("权限目录不可用或选项为空时保留内置选项和各自的当前值", async () => {
   for (const failed of [true, false]) {
-    const { render, catalog } = permissionHarness();
+    const { render, catalog } = selectionHarness();
     if (failed) catalog.reject(new Error("目录不可用"));
     else catalog.resolve({ options: [], defaultOptions: [] });
     await tick();
@@ -353,6 +369,9 @@ function streamHarness(workspaceRpc) {
     cancelled,
     emit,
     workspace: (value) => listeners.forEach((fn) => fn({ endpoint: "workspace/follow", value })),
+    remote: (event, ...args) => listeners.forEach((fn) =>
+      fn({ endpoint: "$events", value: { type: "emit", event, args } })),
+    get currentId() { return currentIdRef.current; },
     snapshot,
     get anchors() {
       return anchors;
@@ -372,6 +391,19 @@ function streamHarness(workspaceRpc) {
     },
   };
 }
+
+test("外部删除只清除被删会话的摘要和选中状态", async () => {
+  const h = streamHarness();
+  await h.connect("A");
+  h.remote("api-session/added", { sessionId: "A" });
+  h.remote("api-session/added", { sessionId: "B" });
+  h.remote("api-session/removed", "B");
+  assert.equal(h.currentId, "A");
+  assert.deepEqual(h.render().sessions, [{ sessionId: "A" }]);
+  h.remote("api-session/removed", "A");
+  assert.equal(h.currentId, null);
+  assert.deepEqual(h.render().sessions, []);
+});
 
 test("A→B→A 后旧翻页响应和旧错误不影响新会话视图", async () => {
   for (const fails of [false, true]) {
