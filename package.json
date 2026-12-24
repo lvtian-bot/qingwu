@@ -46,6 +46,7 @@
     "@deepseek-ai/dsh-scope": "0.3.0-rc.5",
     "@deepseek-ai/dsh-sdk-protocol": "0.3.0-rc.5",
     "@deepseek-ai/dsh-session-data": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-session-format": "0.3.0-rc.5",
     "@deepseek-ai/dsh-session-persistence": "0.3.0-rc.5",
     "@deepseek-ai/dsh-session-persistence-jsonl": "0.3.0-rc.5",
     "@deepseek-ai/dsh-session-query": "0.3.0-rc.5",

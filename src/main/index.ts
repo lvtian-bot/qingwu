@@ -265,7 +265,7 @@ if (!gotTheLock) {
   ipcMain.handle("workspace:readLocalImage", (_event, targetPath: string) =>
     readLocalImage(targetPath),
   );
-  // /export：把会话日志树打包到系统下载目录（对齐官方 /export 的用户可见结果）
+  // /export：把当前会话和子代理的日志打包到系统下载目录。
   ipcMain.handle("session:exportArchive", (_event, sessionId: string) =>
     exportSessionArchive(
       path.join(resolveDshHome(), "sessions"),
