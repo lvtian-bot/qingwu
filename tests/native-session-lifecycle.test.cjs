@@ -198,6 +198,76 @@ function deferred() {
   });
   return { promise, resolve, reject };
 }
+
+function permissionHarness() {
+  const h = hookHarness();
+  const catalog = deferred();
+  const calls = [];
+  const { useModelSelection } = loadTs("src/renderer/src/native/useModelSelection.ts", {
+    react: { ...h.react, useMemo: (compute, deps) => h.react.useCallback(compute, deps)() },
+    "./rpc": {
+      async rpc(endpoint, args) {
+        calls.push({ endpoint, args });
+        if (endpoint === "permissionPresets/catalog") return catalog.promise;
+        if (endpoint === "settings/describe") return {
+          writable: true,
+          namespaces: [{ ns: "permission", revision: 7, value: { defaultPreset: "read-only" } }],
+        };
+      },
+    },
+  });
+  const sessions = [
+    { sessionId: "A", projections: { values: { permissions: { currentValue: "custom" } } } },
+    { sessionId: "B", projections: { values: { permissions: {} } } },
+  ];
+  function render(currentId = null) {
+    const result = h.render(() => useModelSelection({ sessions, currentId }));
+    h.commit();
+    return result;
+  }
+  render();
+  return { render, catalog, calls };
+}
+
+test("会话和空白页分别使用权限目录的两组选项，目录返回不重读默认设置", async () => {
+  const { render, catalog, calls } = permissionHarness();
+  await tick();
+  assert.equal(render().currentPermission.currentValue, "read-only");
+  const options = [{ value: "custom", name: "自定义" }];
+  const defaultOptions = [{ value: "read-only", name: "只读" }, { value: "other", name: "其他" }];
+  catalog.resolve({ options, defaultOptions, defaultPreset: "other" });
+  await tick();
+  assert.deepEqual(render("A").currentPermission, { options, currentValue: "custom" });
+  assert.equal(render("B").currentPermission.currentValue, "read-only");
+  assert.equal(render("missing").currentPermission, null);
+  const empty = render();
+  assert.equal(empty.currentPermission.currentValue, "read-only");
+  assert.deepEqual(empty.currentPermission.options, defaultOptions);
+  assert.equal(calls.filter((c) => c.endpoint === "settings/describe").length, 1);
+  empty.handlePermissionPick("other");
+  await tick();
+  assert.deepEqual(calls.find((c) => c.endpoint === "settings/mutate").args, {
+    ns: "permission",
+    ops: [{ op: "set", path: ["defaultPreset"], value: "other" }],
+    expectedRevision: 7,
+  });
+  assert.equal(calls.filter((c) => c.endpoint === "settings/describe").length, 2);
+});
+
+test("权限目录不可用或选项为空时保留内置选项和各自的当前值", async () => {
+  for (const failed of [true, false]) {
+    const { render, catalog } = permissionHarness();
+    if (failed) catalog.reject(new Error("目录不可用"));
+    else catalog.resolve({ options: [], defaultOptions: [] });
+    await tick();
+    for (const [id, expected] of [["A", "custom"], [null, "read-only"]]) {
+      const { currentValue, options } = render(id).currentPermission;
+      assert.equal(currentValue, expected);
+      assert.deepEqual(options.map((o) => o.value), ["workspace-write", "read-only", "danger-full-access"]);
+    }
+  }
+});
+
 const record = (seq) => ({
   type: "event",
   event: { seq, time: seq, type: "turn/start", data: {} },
