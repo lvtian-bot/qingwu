@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { zstdDecompress } from 'node:zlib';
+import { parseSessionFormatLogFilename } from '@deepseek-ai/dsh-session-format';
 import { zip } from 'fflate';
 
 const zstdDecompressAsync = promisify(zstdDecompress);
@@ -21,12 +22,6 @@ export type SessionExportResult =
     }
   | { ok: false; message: string };
 
-/**
- * 会话日志文件名：当前代次是 `session.jsonl.zstd`，历史代次带 `.vN` 后缀。
- * 捕获组一是版本号（当前代次为 0）。
- */
-const LOG_FILE_PATTERN = /^session(?:\.v(\d+))?\.jsonl(?:\.zstd)?$/;
-
 /** Zstandard 帧的起始魔数（小端 0xFD2FB528）。 */
 const ZSTD_MAGIC = 0xfd2fb528;
 
@@ -39,59 +34,25 @@ interface FoundLog {
   compressed: boolean;
 }
 
-/** 一个会话的元数据：父子关系取自日志头部的第一条记录。 */
-interface SessionMeta {
-  sessionId: string;
-  parentSessionId: string | null;
-}
-
 interface LogFile {
-  /** 版本代次：`session.jsonl` 这类当前代次为 0。 */
   version: number;
-  /** 同代次下压缩编码优先（与引擎当前的默认一致）。 */
   compressed: boolean;
   name: string;
 }
 
-/**
- * 按数值挑选最新代次的日志。
- *
- * 文件名不能按字符串排序：`session.v3` 会排在 `session.jsonl.zstd` 前面，
- * `v9` 也会排在 `v10` 前面，结果可能把过期历史当成当前日志导出。
- *
- * 代次的真实语义是「有没有后缀」：引擎当前写的是无后缀的 `session.jsonl`，
- * 带 `.vN` 的全部是历史迁移留下的旧格式。所以先比「是否当前代次」，
- * 再看版本号数值，同版本压缩编码优先。
- */
+/** 引擎将无后缀日志视为第 0 代。按代次取最新，同代次优先压缩文件。 */
 function pickLatestLog(names: string[]): LogFile | null {
   let best: LogFile | null = null;
   for (const name of names) {
-    const match = LOG_FILE_PATTERN.exec(name);
-    if (!match) continue;
-    const candidate: LogFile = {
-      version: match[1] === undefined ? 0 : Number(match[1]),
-      compressed: name.endsWith('.zstd'),
-      name,
-    };
-    if (best === null) {
-      best = candidate;
-      continue;
-    }
-    // 当前代次（无后缀）永远压过任何带后缀的旧代次
-    const candidateCurrent = !name.includes('.v');
-    const bestCurrent = !best.name.includes('.v');
-    if (candidateCurrent !== bestCurrent) {
-      if (candidateCurrent) best = candidate;
-      continue;
-    }
-    if (candidate.version > best.version) {
-      best = candidate;
-    } else if (
-      candidate.version === best.version &&
-      candidate.compressed &&
-      !best.compressed
+    const version = parseSessionFormatLogFilename(name.replace(/\.zstd$/, ''));
+    if (version === undefined) continue;
+    const compressed = name.endsWith('.zstd');
+    if (
+      !best ||
+      version > best.version ||
+      (version === best.version && compressed && !best.compressed)
     ) {
-      best = candidate;
+      best = { name, version, compressed };
     }
   }
   return best;
@@ -253,32 +214,41 @@ async function readLogBody(
   }
 }
 
-/** 从解压后的日志读取会话元数据（首条记录的 id 与 parentSessionId）。 */
-async function readSessionMeta(log: FoundLog): Promise<SessionMeta | null> {
+/** 分叉和侧对话也可能保留父编号，只有明确标记的子代理才随父会话导出。 */
+async function readSubagentParent(log: FoundLog): Promise<string | null> {
   try {
     const raw = await fs.promises.readFile(log.logPath);
-    // 头部单独一帧：解出第一帧就够读元数据，不必展开整份日志
-    const head = log.compressed ? await zstdDecompressAsync(raw) : raw;
-    const firstLine = head.toString('utf8').split('\n', 1)[0];
-    const record = JSON.parse(firstLine) as {
+    // 只解头部帧，后续帧损坏时仍能识别归属并原样保留压缩日志。
+    let head = raw;
+    if (log.compressed) {
+      if (raw.readUInt32LE(0) !== ZSTD_MAGIC) return null;
+      const end = frameEndOffset(raw, 0);
+      if (end < 0) return null;
+      head = await zstdDecompressAsync(raw.subarray(0, end));
+    }
+    const newline = head.indexOf(0x0a);
+    const record = JSON.parse(head.toString('utf8', 0, newline < 0 ? head.length : newline)) as {
       type?: string;
       id?: unknown;
+      origin?: unknown;
+      parentSession?: unknown;
       parentSessionId?: unknown;
     };
-    if (record?.type !== 'session' || typeof record.id !== 'string') return null;
-    return {
-      sessionId: record.id,
-      parentSessionId:
-        typeof record.parentSessionId === 'string' && record.parentSessionId
-          ? record.parentSessionId
-          : null,
-    };
+    if (record?.type !== 'session' || record.id !== log.sessionId || record.origin !== 'subagent') {
+      return null;
+    }
+    const { parentSession, parentSessionId } = record;
+    if (parentSession !== undefined && parentSessionId !== undefined && parentSession !== parentSessionId) {
+      return null;
+    }
+    const parent = parentSession ?? parentSessionId;
+    return typeof parent === 'string' && parent.length > 0 ? parent : null;
   } catch {
     return null;
   }
 }
 
-/** 逐个会话读取元数据并建出父子索引（父 id → 子 id 列表）。 */
+/** 用每个会话选中的日志建立父会话到直属子代理的索引。 */
 async function buildSessionTree(sessionsRoot: string): Promise<{
   logs: Map<string, FoundLog>;
   children: Map<string, string[]>;
@@ -295,23 +265,17 @@ async function buildSessionTree(sessionsRoot: string): Promise<{
       compressed: picked.compressed,
     };
     logs.set(sessionId, log);
-    const meta = await readSessionMeta(log);
-    if (meta?.parentSessionId) {
-      const siblings = children.get(meta.parentSessionId) ?? [];
+    const parent = await readSubagentParent(log);
+    if (parent) {
+      const siblings = children.get(parent) ?? [];
       siblings.push(sessionId);
-      children.set(meta.parentSessionId, siblings);
+      children.set(parent, siblings);
     }
   }
   return { logs, children };
 }
 
-/**
- * 把一棵会话树导出为 ZIP。
- *
- * 对齐官方 `/export` 的产物：根会话与全部后代各一份 session JSONL，按
- * `sessions/<id>/` 归档。官方还会打包引用到的图片附件；青梧这一版只导出
- * 日志文本，附件与会话的映射归引擎侧管理，留待后续单独补。
- */
+/** 离线导出所选会话和各级子代理的日志，不打包引用的图片或文件。 */
 export async function exportSessionArchive(
   sessionsRoot: string,
   sessionId: string,
@@ -323,7 +287,7 @@ export async function exportSessionArchive(
       return { ok: false, message: '未找到当前会话的日志文件，可能尚未落盘' };
     }
 
-    // 广度优先收集全部后代：按父 id 关系传递，多层子代理都不会漏
+    // 只沿子代理关系向下遍历，独立对话及其子代理留在各自的导出范围内。
     const ordered: FoundLog[] = [];
     const seen = new Set<string>();
     const queue = [sessionId];
