@@ -4,10 +4,6 @@
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  DEFAULT_PERMISSION_OPTIONS,
-  permissionPresetsFromSchema,
-} from "./ComposerControls";
-import {
   Endpoints,
   type ModelCatalog,
   type ModelSelection,
@@ -17,6 +13,25 @@ import {
   type SessionSummary,
 } from "./protocol";
 import { rpc, toErrMsg } from "./rpc";
+
+/** 默认/保底权限选项（与 DSH 核心权限预设对齐；description 为词条 key，展示时翻译）。 */
+const DEFAULT_PERMISSION_OPTIONS: PresetOption[] = [
+  {
+    value: "workspace-write",
+    name: "workspace-write",
+    description: "composer.permission.descriptions.workspaceWrite",
+  },
+  {
+    value: "read-only",
+    name: "read-only",
+    description: "composer.permission.descriptions.readOnly",
+  },
+  {
+    value: "danger-full-access",
+    name: "danger-full-access",
+    description: "composer.permission.descriptions.fullAccess",
+  },
+];
 
 interface ModelSelectionOptions {
   sessions: SessionSummary[];
@@ -39,7 +54,7 @@ export function useModelSelection({
   );
   /** 新会话默认权限（settings permission 命名空间 defaultPreset），空态选择器读写的对象。 */
   const [defaultPermission, setDefaultPermission] = useState<
-    (PermissionSelect & { writable: boolean; revision: number }) | null
+    { currentValue: string; writable: boolean; revision: number } | null
   >(null);
   /** 权限目录（permissionPresets/catalog 返回的完整可选与默认档位）。 */
   const [permissionCatalog, setPermissionCatalog] =
@@ -73,23 +88,6 @@ export function useModelSelection({
     void refreshPermissionCatalog();
   }, [refreshPermissionCatalog]);
 
-  const sessionOptions = useMemo<PresetOption[]>(() => {
-    if (permissionCatalog?.options && permissionCatalog.options.length > 0) {
-      return permissionCatalog.options;
-    }
-    return DEFAULT_PERMISSION_OPTIONS;
-  }, [permissionCatalog]);
-
-  const defaultOptions = useMemo<PresetOption[]>(() => {
-    if (
-      permissionCatalog?.defaultOptions &&
-      permissionCatalog.defaultOptions.length > 0
-    ) {
-      return permissionCatalog.defaultOptions;
-    }
-    return DEFAULT_PERMISSION_OPTIONS;
-  }, [permissionCatalog]);
-
   /** 读取新会话默认权限（settings/describe 的 permission 命名空间）。 */
   const refreshDefaultPermission = useCallback(async () => {
     try {
@@ -109,11 +107,7 @@ export function useModelSelection({
         setDefaultPermission(null);
         return;
       }
-      const schemaOptions = permissionPresetsFromSchema(view.schema);
-      const options =
-        schemaOptions.length > 0 ? schemaOptions : defaultOptions;
       setDefaultPermission({
-        options,
         currentValue: current,
         writable: described.writable,
         revision: view.revision,
@@ -121,7 +115,7 @@ export function useModelSelection({
     } catch {
       setDefaultPermission(null);
     }
-  }, [defaultOptions]);
+  }, []);
 
   useEffect(() => {
     void refreshDefaultPermission();
@@ -144,12 +138,16 @@ export function useModelSelection({
 
   /** 权限选择器数据：会话内取该会话投影并补全选项，空态取新会话默认（settings permission.defaultPreset）。 */
   const currentPermission = useMemo<PermissionSelect | null>(() => {
+    const presets = currentId
+      ? permissionCatalog?.options
+      : permissionCatalog?.defaultOptions;
+    const options = presets?.length ? presets : DEFAULT_PERMISSION_OPTIONS;
     if (currentId) {
       const projection = sessions.find((s) => s.sessionId === currentId)
         ?.projections?.values?.permissions;
       if (!projection) return null;
       return {
-        options: sessionOptions,
+        options,
         currentValue:
           projection.currentValue ??
           defaultPermission?.currentValue ??
@@ -158,10 +156,10 @@ export function useModelSelection({
     }
     if (!defaultPermission) return null;
     return {
-      ...defaultPermission,
-      options: defaultOptions,
+      options,
+      currentValue: defaultPermission.currentValue,
     };
-  }, [currentId, sessions, defaultPermission, sessionOptions, defaultOptions]);
+  }, [currentId, sessions, defaultPermission, permissionCatalog]);
 
   /** 应用模型选择到会话并刷新投影（reasoningEffort 缺省用模型默认档）。 */
   const applyModelSelection = useCallback(

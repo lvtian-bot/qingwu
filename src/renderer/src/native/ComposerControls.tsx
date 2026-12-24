@@ -48,64 +48,6 @@ function permissionOptionDescription(
   return t(desc);
 }
 
-/** 默认/保底权限选项（与 DSH 核心权限预设对齐；description 为词条 key，展示时翻译）。 */
-export const DEFAULT_PERMISSION_OPTIONS: PresetOption[] = [
-  {
-    value: "workspace-write",
-    name: "workspace-write",
-    description: "composer.permission.descriptions.workspaceWrite",
-  },
-  {
-    value: "read-only",
-    name: "read-only",
-    description: "composer.permission.descriptions.readOnly",
-  },
-  {
-    value: "danger-full-access",
-    name: "danger-full-access",
-    description: "composer.permission.descriptions.fullAccess",
-  },
-];
-
-/**
- * 从 permission 命名空间的 schemastery 序列化 schema 解析 defaultPreset 可选档位。
- * 官方设置行用 nodeAtPath(rehydrate(schema)) 取该 union 的 const 列表，这里直接走
- * 序列化形态（refs 引用表 + dict/list 索引），结构不符预期时返回空数组。
- */
-export function permissionPresetsFromSchema(schema: unknown): PresetOption[] {
-  try {
-    const root = schema as {
-      uid?: number;
-      refs?: Record<string, unknown>;
-      dict?: Record<string, unknown>;
-    } | null;
-    const refs = root?.refs;
-    if (!root || !refs) return [];
-    const resolve = (node: unknown): Record<string, unknown> | null => {
-      const raw = typeof node === "number" ? refs[String(node)] : node;
-      return typeof raw === "object" && raw !== null
-        ? (raw as Record<string, unknown>)
-        : null;
-    };
-    const holder = [root, ...Object.values(refs)].find((node) => {
-      const dict = (node as { dict?: Record<string, unknown> } | null)?.dict;
-      return dict !== undefined && "defaultPreset" in dict;
-    }) as { dict: Record<string, unknown> } | undefined;
-    const union = holder ? resolve(holder.dict.defaultPreset) : null;
-    if (!union || !Array.isArray(union.list)) return [];
-    const options: PresetOption[] = [];
-    for (const entry of union.list) {
-      const node = resolve(entry);
-      if (node && node.type === "const" && typeof node.value === "string") {
-        options.push({ value: node.value, name: node.value });
-      }
-    }
-    return options;
-  } catch {
-    return [];
-  }
-}
-
 interface ComposerControlsProps {
   catalog: ModelCatalog | null;
   selection: ModelSelection | null;
