@@ -9,6 +9,7 @@ import {
   Endpoints,
   type PromptContentPart,
   type QueueAction,
+  type SessionSummary,
   type UserQuestionAnswer,
 } from "./protocol";
 import {
@@ -317,6 +318,13 @@ export function NativeApp({
     handleWorkspaceChipPick,
   } = actions;
 
+  /** 当前会话和待处理项归属共用同一份会话索引。 */
+  const sessionById = useMemo(
+    () => new Map<string, SessionSummary>(sessions.map((s) => [s.sessionId, s])),
+    [sessions],
+  );
+  const currentSession = currentId ? sessionById.get(currentId) ?? null : null;
+
   const {
     modelCatalog,
     refreshModelCatalog,
@@ -327,7 +335,7 @@ export function NativeApp({
     handleModelPick,
     handleEffortPick,
     handlePermissionPick,
-  } = useModelSelection({ sessions, currentId, refreshSessions, setError });
+  } = useModelSelection({ currentSession, currentId, refreshSessions, setError });
 
   // 初始化：刷新会话列表；无活跃工作区时默认取第一个
   useEffect(() => {
@@ -372,12 +380,6 @@ export function NativeApp({
     }
   }, [currentId, archivedSet, setCurrentId]);
 
-  /** 会话 id → 摘要（待处理项归位要沿 parentSessionId 找归属会话）。 */
-  const sessionById = useMemo(
-    () => new Map(sessions.map((s) => [s.sessionId, s])),
-    [sessions],
-  );
-
   /**
    * 待处理项按归属会话归拢：审批/问答只属于发起它的那个会话，
    * 无归属项兜底显示在当前会话（见 PendingInteraction.groupPendingEntries）。
@@ -408,20 +410,11 @@ export function NativeApp({
   const morePending = shownList.length - 1;
 
   /** 当前会话工作目录（工具卡片相对路径基准）。 */
-  const currentCwd = useMemo(
-    () => sessions.find((s) => s.sessionId === currentId)?.cwd,
-    [sessions, currentId],
-  );
+  const currentCwd = currentSession?.cwd;
   currentCwdRef.current = currentCwd ?? activeWorkspace?.path ?? null;
 
-  /**
-   * 当前会话的用量/上下文投影（占用环数据源）。来自 session/list 的投影列，
-   * 与官方 useProjection 同源同口径；引擎未报采样或路线容量时环不渲染。
-   */
-  const currentProjections = useMemo(
-    () => sessions.find((s) => s.sessionId === currentId)?.projections?.values,
-    [sessions, currentId],
-  );
+  /** 会话列表中的投影已由 useEngineStreams 补入当前会话的上下文用量。 */
+  const currentProjections = currentSession?.projections?.values;
 
   /**
    * 当前会话是否处于计划模式（Plan Mode）：
@@ -462,15 +455,9 @@ export function NativeApp({
   }, [currentId, refreshSessions, setError]);
 
   /** 当前会话标题（聊天标题栏展示）。 */
-  const currentTitle = useMemo(() => {
-    const session = sessions.find((s) => s.sessionId === currentId);
-    return session ? sessionTitle(session, t("sidebar.untitled")) : "";
-  }, [sessions, currentId, t]);
-
-  /** 当前会话摘要（新会话引导页判定需要它的 blank 标记）。 */
-  const currentSession = useMemo(
-    () => sessions.find((s) => s.sessionId === currentId) ?? null,
-    [sessions, currentId],
+  const currentTitle = useMemo(
+    () => currentSession ? sessionTitle(currentSession, t("sidebar.untitled")) : "",
+    [currentSession, t],
   );
 
   /** 当前会话所属项目（标题面包屑的项目段，也是项目段点击新建会话的目标）。 */

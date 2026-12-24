@@ -34,14 +34,15 @@ const DEFAULT_PERMISSION_OPTIONS: PresetOption[] = [
 ];
 
 interface ModelSelectionOptions {
-  sessions: SessionSummary[];
+  /** 刚选中会话时摘要可能还没返回，是否已有会话仍由 currentId 判断。 */
+  currentSession: SessionSummary | null;
   currentId: string | null;
   refreshSessions: () => Promise<void>;
   setError: (message: string | null) => void;
 }
 
 export function useModelSelection({
-  sessions,
+  currentSession,
   currentId,
   refreshSessions,
   setError,
@@ -124,8 +125,7 @@ export function useModelSelection({
   /** 当前生效的模型选择：会话投影优先（next 含待生效），空态用待应用选择或目录默认。 */
   const currentModelSelection = useMemo<ModelSelection | null>(() => {
     if (currentId) {
-      const projection = sessions.find((s) => s.sessionId === currentId)
-        ?.projections?.values?.modelSelection;
+      const projection = currentSession?.projections?.values?.modelSelection;
       return (
         projection?.next ??
         projection?.lastUsed ??
@@ -134,7 +134,7 @@ export function useModelSelection({
       );
     }
     return emptySelection ?? modelCatalog?.default ?? null;
-  }, [currentId, sessions, emptySelection, modelCatalog]);
+  }, [currentId, currentSession, emptySelection, modelCatalog]);
 
   /** 权限选择器数据：会话内取该会话投影并补全选项，空态取新会话默认（settings permission.defaultPreset）。 */
   const currentPermission = useMemo<PermissionSelect | null>(() => {
@@ -143,8 +143,7 @@ export function useModelSelection({
       : permissionCatalog?.defaultOptions;
     const options = presets?.length ? presets : DEFAULT_PERMISSION_OPTIONS;
     if (currentId) {
-      const projection = sessions.find((s) => s.sessionId === currentId)
-        ?.projections?.values?.permissions;
+      const projection = currentSession?.projections?.values?.permissions;
       if (!projection) return null;
       return {
         options,
@@ -159,7 +158,7 @@ export function useModelSelection({
       options,
       currentValue: defaultPermission.currentValue,
     };
-  }, [currentId, sessions, defaultPermission, permissionCatalog]);
+  }, [currentId, currentSession, defaultPermission, permissionCatalog]);
 
   /** 应用模型选择到会话并刷新投影（reasoningEffort 缺省用模型默认档）。 */
   const applyModelSelection = useCallback(
