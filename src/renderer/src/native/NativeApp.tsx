@@ -28,6 +28,15 @@ import { ChevronDownIcon } from "./native-icons";
 import { TodoPanel } from "./TodoPanel";
 import { usePanelWidth } from "./usePanelWidth";
 import { ChatComposer } from "./ChatComposer";
+import { ChatFindBar } from "./ChatFindBar";
+import {
+  applyFindHighlights,
+  clearFindHighlights,
+  collectMatchesInDom,
+  extractSeedSelection,
+  scrollMatchIntoView,
+  stepMatchIndex,
+} from "./chat-find";
 import { ChatTitle } from "./ChatTitle";
 import { ConnectionBanner } from "./ConnectionBanner";
 import { fileToBase64, LightboxModal, MessageImageView } from "./images";
@@ -175,8 +184,12 @@ export function NativeApp({
   } = drafts;
 
   const scroll = useChatScroll();
-  const { resetForSessionSwitch, capturePrependAnchor, scrollToBottom } =
-    scroll;
+  const {
+    resetForSessionSwitch,
+    detachFromBottom,
+    capturePrependAnchor,
+    scrollToBottom,
+  } = scroll;
 
   /** 会话切换复位（给引擎流 hook 的稳定回调：滚动复位 + 载入该会话草稿）。 */
   const handleSessionSwitched = useCallback(
@@ -483,6 +496,161 @@ export function NativeApp({
       (currentSession?.blank === true && items.length === 0 && !running),
     [currentId, currentSession, items, running],
   );
+
+  // 会话页内查找（Ctrl+F）：仅在已展示的会话消息区内查找与高亮
+  const messagesContentRef = useRef<HTMLDivElement | null>(null);
+  const findInputRef = useRef<HTMLInputElement | null>(null);
+  const findRangesRef = useRef<Range[]>([]);
+  const [findOpen, setFindOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState("");
+  const [findMatchesCount, setFindMatchesCount] = useState(0);
+  const [findActiveIndex, setFindActiveIndex] = useState(-1);
+  const findOpenRef = useRef(findOpen);
+  findOpenRef.current = findOpen;
+  const findActiveIndexRef = useRef(findActiveIndex);
+  findActiveIndexRef.current = findActiveIndex;
+
+  const canFindInChat = !scheduleOpen && !settingsOpen && !showGreeting;
+  const canFindInChatRef = useRef(canFindInChat);
+  canFindInChatRef.current = canFindInChat;
+
+  const closeFind = useCallback(() => {
+    findRangesRef.current = [];
+    findActiveIndexRef.current = -1;
+    setFindMatchesCount(0);
+    setFindActiveIndex(-1);
+    clearFindHighlights();
+    setFindOpen(false);
+  }, []);
+
+  const openFind = useCallback(() => {
+    if (!canFindInChatRef.current) return;
+    const inputEl = findInputRef.current;
+    if (!findOpenRef.current || document.activeElement !== inputEl) {
+      const sel = window.getSelection();
+      const root = messagesContentRef.current;
+      if (
+        sel &&
+        root &&
+        sel.anchorNode &&
+        sel.focusNode &&
+        root.contains(sel.anchorNode) &&
+        root.contains(sel.focusNode)
+      ) {
+        const seed = extractSeedSelection(sel.toString());
+        if (seed) {
+          setFindQuery(seed);
+        }
+      }
+    }
+    setFindOpen(true);
+    requestAnimationFrame(() => {
+      findInputRef.current?.focus();
+      findInputRef.current?.select();
+    });
+  }, []);
+
+  const jumpToFindMatch = useCallback(
+    (delta: 1 | -1) => {
+      const ranges = findRangesRef.current;
+      if (ranges.length === 0) return;
+      const nextIdx = stepMatchIndex(
+        findActiveIndexRef.current,
+        ranges.length,
+        delta,
+      );
+      findActiveIndexRef.current = nextIdx;
+      setFindActiveIndex(nextIdx);
+      applyFindHighlights(ranges, nextIdx);
+      const container = scroll.scrollRef.current;
+      const target = ranges[nextIdx];
+      if (container && target) {
+        detachFromBottom();
+        scrollMatchIntoView(container, target);
+      }
+    },
+    [detachFromBottom, scroll.scrollRef],
+  );
+
+  const handleFindNext = useCallback(() => jumpToFindMatch(1), [jumpToFindMatch]);
+  const handleFindPrev = useCallback(() => jumpToFindMatch(-1), [jumpToFindMatch]);
+
+  // 切换会话时关闭并清空查询词；离开会话视图时关闭查找条并清除高亮
+  useEffect(() => {
+    closeFind();
+    setFindQuery("");
+  }, [currentId, closeFind]);
+
+  useEffect(() => {
+    if (!canFindInChat) {
+      closeFind();
+    }
+  }, [canFindInChat, closeFind]);
+
+  // 查询词变化或打开查找条时执行匹配、高亮并定位首条结果
+  useEffect(() => {
+    if (!findOpen || !findQuery) {
+      findRangesRef.current = [];
+      findActiveIndexRef.current = -1;
+      setFindMatchesCount(0);
+      setFindActiveIndex(-1);
+      clearFindHighlights();
+      return;
+    }
+    const root = messagesContentRef.current;
+    if (!root) return;
+    const ranges = collectMatchesInDom(root, findQuery);
+    findRangesRef.current = ranges;
+    setFindMatchesCount(ranges.length);
+    const nextIdx = ranges.length > 0 ? 0 : -1;
+    findActiveIndexRef.current = nextIdx;
+    setFindActiveIndex(nextIdx);
+    applyFindHighlights(ranges, nextIdx);
+    if (nextIdx >= 0 && scroll.scrollRef.current) {
+      detachFromBottom();
+      scrollMatchIntoView(scroll.scrollRef.current, ranges[nextIdx]);
+    }
+  }, [findOpen, findQuery, detachFromBottom, scroll.scrollRef]);
+
+  // 流式输出、展开折叠过程或加载更早历史时防抖刷新计数与高亮，不强行滚动视口
+  useEffect(() => {
+    if (!findOpen || !findQuery) return;
+    const root = messagesContentRef.current;
+    if (!root) return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const observer = new MutationObserver(() => {
+      if (timer !== null) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = null;
+        const curRoot = messagesContentRef.current;
+        if (!curRoot || !findOpenRef.current) return;
+        const ranges = collectMatchesInDom(curRoot, findQuery);
+        findRangesRef.current = ranges;
+        setFindMatchesCount(ranges.length);
+        const prevIdx = findActiveIndexRef.current;
+        const nextIdx =
+          ranges.length === 0
+            ? -1
+            : prevIdx < 0
+              ? 0
+              : Math.min(prevIdx, ranges.length - 1);
+        findActiveIndexRef.current = nextIdx;
+        setFindActiveIndex(nextIdx);
+        applyFindHighlights(ranges, nextIdx);
+      }, 120);
+    });
+    observer.observe(root, {
+      childList: true,
+      characterData: true,
+      subtree: true,
+    });
+    return () => {
+      observer.disconnect();
+      if (timer !== null) clearTimeout(timer);
+    };
+  }, [findOpen, findQuery]);
+
+  useEffect(() => () => clearFindHighlights(), []);
 
   const availableCommands = useMemo(() => {
     return mergeCommands(hostCommands, CLIENT_COMMANDS, skills);
@@ -874,8 +1042,29 @@ export function NativeApp({
         return;
       }
 
+      // 页内查找：Ctrl+F / Cmd+F（仅在会话正文视图生效）
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        !e.shiftKey &&
+        !e.altKey &&
+        (e.key === "f" || e.key === "F")
+      ) {
+        if (canFindInChat) {
+          e.preventDefault();
+          openFind();
+        }
+        return;
+      }
+
       // 连按两次 Esc 中断当前会话（对齐 Codex 等工具的快捷叫停与防误触机制）
       if (e.key === "Escape") {
+        // 查找条打开时优先关闭查找条，不误触双按 Esc 停止生成
+        if (findOpen) {
+          e.preventDefault();
+          closeFind();
+          lastEscTimeRef.current = 0;
+          return;
+        }
         // 若事件已被内层浮层或弹层消费（如 @ 补全下拉、/ 命令菜单、大图预览或设置页/任务页），重置计数并忽略
         if (e.defaultPrevented || settingsOpen || scheduleOpen || lightboxUrl) {
           lastEscTimeRef.current = 0;
@@ -898,6 +1087,10 @@ export function NativeApp({
         }
       }
     };
+    // 主进程菜单动作「查找」经 IPC 通知打开页内查找条
+    const unsubOpenFind = window.qingwu?.onOpenFind?.(() => {
+      openFind();
+    });
     // 主进程菜单动作「设置」经 IPC 通知打开设置页
     const unsubOpenSettings = window.qingwu?.onOpenSettings?.(() => {
       setSettingsOpen(true);
@@ -905,10 +1098,11 @@ export function NativeApp({
     });
     window.addEventListener("keydown", handleGlobalKeyDown);
     return () => {
+      unsubOpenFind?.();
       unsubOpenSettings?.();
       window.removeEventListener("keydown", handleGlobalKeyDown);
     };
-  }, [settingsOpen, scheduleOpen, lightboxUrl, running, currentId, currentCwd, activeWorkspace]);
+  }, [settingsOpen, scheduleOpen, lightboxUrl, running, currentId, currentCwd, activeWorkspace, canFindInChat, findOpen, openFind, closeFind]);
 
   // 主进程点击系统桌面通知经 IPC 调度进入对应会话（退出任务/设置等全屏视图）
   useEffect(() => {
@@ -1158,13 +1352,24 @@ export function NativeApp({
               </div>
             </div>
             <div className="native-messages-wrap">
+              <ChatFindBar
+                open={findOpen}
+                query={findQuery}
+                totalMatches={findMatchesCount}
+                activeIndex={findActiveIndex}
+                inputRef={findInputRef}
+                onQueryChange={setFindQuery}
+                onNext={handleFindNext}
+                onPrev={handleFindPrev}
+                onClose={closeFind}
+              />
               <div
                 className="native-messages"
                 ref={scroll.scrollRef}
                 onScroll={scroll.handleScroll}
                 onWheel={scroll.handleWheel}
               >
-                <div className="native-messages-inner">
+                <div className="native-messages-inner" ref={messagesContentRef}>
                   {loadingHistory && (
                     <div className="native-hint">{t("chat.history.loading")}</div>
                   )}

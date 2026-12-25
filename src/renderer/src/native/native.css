@@ -111,6 +111,9 @@ textarea {
   --native-diff-del-bg: rgba(220, 46, 42, 0.08);
   --native-diff-add-fg: #067a5e;
   --native-diff-del-fg: #b91c1c;
+  --native-find-highlight-bg: rgba(250, 204, 21, 0.35);
+  --native-find-active-bg: #f59e0b;
+  --native-find-active-fg: #1c1917;
   --native-mono: Consolas, "Cascadia Code", "Courier New", monospace;
   /* 滚动条（对齐 InkMark 设计系统：透明轨道 + 悬浮胶囊滑块） */
   --native-scrollbar-w: 12px;
@@ -161,6 +164,9 @@ textarea {
     --native-diff-del-bg: rgba(248, 113, 113, 0.1);
     --native-diff-add-fg: #34d399;
     --native-diff-del-fg: #f87171;
+    --native-find-highlight-bg: rgba(234, 179, 8, 0.3);
+    --native-find-active-bg: #d97706;
+    --native-find-active-fg: #ffffff;
     --native-scrollbar-thumb: rgba(255, 255, 255, 0.18);
     --native-scrollbar-thumb-hover: rgba(255, 255, 255, 0.32);
     --native-scrollbar-thumb-active: rgba(255, 255, 255, 0.48);
@@ -7089,5 +7095,103 @@ body.native-resizing {
 
 .native-schedule-clear-ended:disabled {
   opacity: 0.5;
+  cursor: default;
+}
+
+/* ---------- 会话页内查找浮条（Ctrl+F） ---------- */
+
+::highlight(qingwu-find) {
+  background-color: var(--native-find-highlight-bg);
+}
+
+::highlight(qingwu-find-active) {
+  background-color: var(--native-find-active-bg);
+  color: var(--native-find-active-fg);
+}
+
+.native-find-bar {
+  position: absolute;
+  top: 8px;
+  right: 20px;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 6px 5px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--native-card-border);
+  background: var(--native-bg);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.1), 0 1px 4px rgba(0, 0, 0, 0.06);
+}
+
+@media (prefers-color-scheme: dark) {
+  .native-find-bar {
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4), 0 1px 4px rgba(0, 0, 0, 0.28);
+  }
+}
+
+.native-find-bar:focus-within {
+  border-color: var(--native-focus);
+}
+
+.native-find-input {
+  width: 196px;
+  height: 26px;
+  padding: 0 4px;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--native-fg);
+  font-size: 13px;
+  line-height: 26px;
+}
+
+.native-find-input::placeholder {
+  color: var(--native-muted);
+}
+
+.native-find-count {
+  flex-shrink: 0;
+  min-width: 36px;
+  padding: 0 4px;
+  text-align: right;
+  font-size: 12px;
+  color: var(--native-muted);
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+
+.native-find-count.is-empty {
+  color: var(--native-error);
+}
+
+.native-find-divider {
+  width: 1px;
+  height: 16px;
+  margin: 0 2px;
+  background: var(--native-border);
+}
+
+.native-find-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--native-muted);
+  cursor: pointer;
+}
+
+.native-find-btn:hover:not(:disabled) {
+  background: var(--native-hover);
+  color: var(--native-fg);
+}
+
+.native-find-btn:disabled {
+  opacity: 0.35;
   cursor: default;
 }

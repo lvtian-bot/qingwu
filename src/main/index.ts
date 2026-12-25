@@ -340,6 +340,10 @@ if (!gotTheLock) {
             void openPath();
             break;
           }
+          case "find": {
+            windowManager.mainWindow?.webContents.send("qingwu:open-find");
+            break;
+          }
           case "settings": {
             windowManager.mainWindow?.webContents.send("qingwu:open-settings");
             break;

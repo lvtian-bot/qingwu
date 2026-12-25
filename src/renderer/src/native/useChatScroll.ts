@@ -75,6 +75,12 @@ export function useChatScroll() {
     setShowScrollToBottom(false);
   }, []);
 
+  /** 主动脱离贴底跟随（如页内查找跳转到历史命中位置），避免流式输出强行拉回底部。 */
+  const detachFromBottom = useCallback(() => {
+    scrollingToBottomRef.current = false;
+    stickBottomRef.current = false;
+  }, []);
+
   /** 「加载更早」翻页前记录视口锚点：前插旧内容后按高度差复位，用户看到的那条消息保持原地。 */
   const capturePrependAnchor = useCallback(() => {
     const el = scrollRef.current;
@@ -93,6 +99,7 @@ export function useChatScroll() {
     handleScroll,
     showScrollToBottom,
     resetForSessionSwitch,
+    detachFromBottom,
     capturePrependAnchor,
   };
 }
