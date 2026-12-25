@@ -34,6 +34,7 @@ import {
   clearFindHighlights,
   collectMatchesInDom,
   extractSeedSelection,
+  resolveActiveMatchIndex,
   scrollMatchIntoView,
   stepMatchIndex,
 } from "./chat-find";
@@ -624,16 +625,13 @@ export function NativeApp({
         timer = null;
         const curRoot = messagesContentRef.current;
         if (!curRoot || !findOpenRef.current) return;
+        const prevIdx = findActiveIndexRef.current;
+        const prevRange =
+          prevIdx >= 0 ? (findRangesRef.current[prevIdx] ?? null) : null;
         const ranges = collectMatchesInDom(curRoot, findQuery);
         findRangesRef.current = ranges;
         setFindMatchesCount(ranges.length);
-        const prevIdx = findActiveIndexRef.current;
-        const nextIdx =
-          ranges.length === 0
-            ? -1
-            : prevIdx < 0
-              ? 0
-              : Math.min(prevIdx, ranges.length - 1);
+        const nextIdx = resolveActiveMatchIndex(ranges, prevRange, prevIdx);
         findActiveIndexRef.current = nextIdx;
         setFindActiveIndex(nextIdx);
         applyFindHighlights(ranges, nextIdx);

@@ -9,6 +9,9 @@ const {
   findMatchesInIndex,
   stepMatchIndex,
   extractSeedSelection,
+  resolveActiveMatchIndex,
+  scrollMatchIntoView,
+  FIND_IGNORE_SELECTOR,
 } = loadTs("src/renderer/src/native/chat-find.ts");
 
 function extractMatchText(index, match) {
@@ -110,4 +113,90 @@ test("extractSeedSelection 过滤空白、多行与超长选区", () => {
   assert.equal(extractSeedSelection("第一行\r第二行"), null);
   assert.equal(extractSeedSelection("a".repeat(100)), "a".repeat(100));
   assert.equal(extractSeedSelection("a".repeat(101)), null);
+});
+
+test("FIND_IGNORE_SELECTOR 排除实际渲染的操作按钮类名", () => {
+  const tokens = FIND_IGNORE_SELECTOR.split(",").map((s) => s.trim());
+  assert.ok(tokens.includes(".native-msg-action"));
+  assert.ok(tokens.includes(".native-codeblock-copy"));
+  assert.ok(tokens.includes(".native-md-image-fallback-btn"));
+  assert.equal(tokens.includes(".native-msg-actions"), false);
+  assert.equal(tokens.includes(".native-code-copy"), false);
+});
+
+test("resolveActiveMatchIndex 在前插历史时保留原高亮项，消失时回落裁剪索引", () => {
+  const nodeA = { id: "a" };
+  const nodeB = { id: "b" };
+  const old1 = { startContainer: nodeA, startOffset: 0, endContainer: nodeA, endOffset: 3 };
+  const old2 = { startContainer: nodeB, startOffset: 2, endContainer: nodeB, endOffset: 5 };
+  const prepended = [
+    { startContainer: { id: "h1" }, startOffset: 0, endContainer: { id: "h1" }, endOffset: 3 },
+    { startContainer: { id: "h2" }, startOffset: 0, endContainer: { id: "h2" }, endOffset: 3 },
+    { startContainer: { id: "h3" }, startOffset: 0, endContainer: { id: "h3" }, endOffset: 3 },
+  ];
+  const rebuilt = [...prepended, old1, old2];
+
+  // 原先定位在 old1（索引 0），前插 3 条后应更新为索引 3，而非跳到新历史第一条
+  assert.equal(resolveActiveMatchIndex(rebuilt, old1, 0), 3);
+  // 原先命中已消失时回落裁剪后的数字索引
+  const missing = { startContainer: { id: "gone" }, startOffset: 0, endContainer: { id: "gone" }, endOffset: 3 };
+  assert.equal(resolveActiveMatchIndex([old1, old2], missing, 5), 1);
+  assert.equal(resolveActiveMatchIndex([old1, old2], missing, -1), 0);
+  assert.equal(resolveActiveMatchIndex([], old1, 0), -1);
+});
+
+test("scrollMatchIntoView 先滚动内层可滚动容器再定位外层消息容器", () => {
+  const prevWindow = global.window;
+  let rangeTop = 900;
+  const inner = {
+    scrollTop: 0,
+    scrollHeight: 800,
+    clientHeight: 200,
+    scrollLeft: 0,
+    scrollWidth: 200,
+    clientWidth: 200,
+    parentElement: null,
+    getBoundingClientRect: () => ({ top: 400, left: 0 }),
+  };
+  const outer = {
+    scrollTop: 0,
+    scrollHeight: 2000,
+    clientHeight: 500,
+    scrollLeft: 0,
+    scrollWidth: 600,
+    clientWidth: 600,
+    parentElement: null,
+    getBoundingClientRect: () => ({ top: 0, left: 0 }),
+  };
+  inner.parentElement = outer;
+  const styles = new Map([
+    [inner, { overflowY: "auto", overflowX: "hidden" }],
+    [outer, { overflowY: "auto", overflowX: "hidden" }],
+  ]);
+  global.window = {
+    getComputedStyle: (el) => styles.get(el) ?? { overflowY: "visible", overflowX: "visible" },
+  };
+  // 模拟内层 scrollTop 赋值后 range 屏幕位置上移
+  const originalInnerScrollDescriptor = {
+    get: () => inner._scrollTop,
+    set: (v) => {
+      const delta = v - inner._scrollTop;
+      inner._scrollTop = v;
+      rangeTop -= delta;
+    },
+  };
+  inner._scrollTop = 0;
+  Object.defineProperty(inner, "scrollTop", originalInnerScrollDescriptor);
+  const range = {
+    startContainer: { nodeType: 3, parentElement: inner },
+    getBoundingClientRect: () => ({ top: rangeTop, left: 0, width: 40, height: 20 }),
+  };
+  try {
+    scrollMatchIntoView(outer, range);
+    assert.equal(inner.scrollTop, 410);
+    assert.equal(outer.scrollTop, 250);
+  } finally {
+    if (prevWindow === undefined) delete global.window;
+    else global.window = prevWindow;
+  }
 });

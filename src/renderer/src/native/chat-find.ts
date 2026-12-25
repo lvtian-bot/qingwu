@@ -143,6 +143,33 @@ export function stepMatchIndex(
   return (current + delta + total) % total;
 }
 
+export interface RangeAnchor<TNode = Node> {
+  startContainer: TNode;
+  startOffset: number;
+  endContainer: TNode;
+  endOffset: number;
+}
+
+/** 刷新结果时优先按节点引用与偏移保留当前高亮项，仅在该处已消失时回落到裁剪索引。 */
+export function resolveActiveMatchIndex<TNode>(
+  matches: readonly RangeAnchor<TNode>[],
+  previous: RangeAnchor<TNode> | null,
+  fallbackIndex: number,
+): number {
+  if (matches.length === 0) return -1;
+  if (previous) {
+    const preserved = matches.findIndex(
+      (m) =>
+        m.startContainer === previous.startContainer &&
+        m.startOffset === previous.startOffset &&
+        m.endContainer === previous.endContainer &&
+        m.endOffset === previous.endOffset,
+    );
+    if (preserved !== -1) return preserved;
+  }
+  return fallbackIndex < 0 ? 0 : Math.min(fallbackIndex, matches.length - 1);
+}
+
 /** 选区预填：去首尾空白，排除空串、多行文本和超长内容。 */
 export function extractSeedSelection(raw: string): string | null {
   const trimmed = raw.trim();
@@ -153,7 +180,7 @@ export function extractSeedSelection(raw: string): string | null {
 }
 
 export const FIND_IGNORE_SELECTOR =
-  ".native-msg-actions, .native-code-copy, .native-load-older, .native-find-bar, [aria-hidden='true']";
+  ".native-msg-action, .native-codeblock-copy, .native-md-image-fallback-btn, .native-load-older, .native-find-bar, [aria-hidden='true']";
 
 const HIGHLIGHT_ALL = "qingwu-find";
 const HIGHLIGHT_ACTIVE = "qingwu-find-active";
@@ -333,11 +360,50 @@ export function clearFindHighlights(): void {
   api.registry.delete(HIGHLIGHT_ACTIVE);
 }
 
+function isScrollableOverflow(value: string): boolean {
+  return value === "auto" || value === "scroll" || value === "overlay";
+}
+
+function centerRangeInScrollBox(box: HTMLElement, range: Range): void {
+  const rect = range.getBoundingClientRect();
+  if (rect.width === 0 && rect.height === 0) return;
+  const boxRect = box.getBoundingClientRect();
+
+  if (box.scrollHeight > box.clientHeight) {
+    const relativeTop = rect.top - boxRect.top + box.scrollTop;
+    const targetTop = relativeTop - box.clientHeight / 2 + rect.height / 2;
+    box.scrollTop = Math.max(0, targetTop);
+  }
+  if (box.scrollWidth > box.clientWidth) {
+    const relativeLeft = rect.left - boxRect.left + box.scrollLeft;
+    const targetLeft = relativeLeft - box.clientWidth / 2 + rect.width / 2;
+    box.scrollLeft = Math.max(0, targetLeft);
+  }
+}
+
 export function scrollMatchIntoView(container: HTMLElement, range: Range): void {
   const rect = range.getBoundingClientRect();
   if (rect.width === 0 && rect.height === 0) return;
-  const containerRect = container.getBoundingClientRect();
-  const relativeTop = rect.top - containerRect.top + container.scrollTop;
-  const targetTop = relativeTop - container.clientHeight / 2 + rect.height / 2;
-  container.scrollTop = Math.max(0, targetTop);
+
+  // 先滚动命中的内层滚动容器（如思考折叠体、工具输出区），再定位外层会话视口
+  const startNode = range.startContainer;
+  let cur: Element | null =
+    startNode.nodeType === 1
+      ? (startNode as Element)
+      : startNode.parentElement;
+  while (cur && cur !== container) {
+    const htmlEl = cur as HTMLElement;
+    const style = window.getComputedStyle(htmlEl);
+    if (
+      (isScrollableOverflow(style.overflowY) &&
+        htmlEl.scrollHeight > htmlEl.clientHeight) ||
+      (isScrollableOverflow(style.overflowX) &&
+        htmlEl.scrollWidth > htmlEl.clientWidth)
+    ) {
+      centerRangeInScrollBox(htmlEl, range);
+    }
+    cur = cur.parentElement;
+  }
+
+  centerRangeInScrollBox(container, range);
 }
