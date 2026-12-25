@@ -24,6 +24,7 @@ export const composer = {
   unsupportedImageType: "不支持的图片格式: {name}。仅支持 PNG、JPEG、WebP、GIF",
   imageTooLarge: "图片 {name} 超过 20MB 上限",
   tooManyImages: "单条消息最多添加 {count} 张图片",
+  imagesTotalTooLarge: "单条消息图片总大小不能超过 {limit}MB",
 
   /** 工具行通用控件。 */
   cancel: "取消",

@@ -12,6 +12,7 @@ import {
   isSupportedImage,
   MAX_IMAGE_BYTES,
   MAX_IMAGES_PER_MESSAGE,
+  MAX_TOTAL_IMAGE_BYTES,
   type DraftImage,
 } from "./images";
 import { formatFileMentionFromPath } from "./file-mentions";
@@ -104,6 +105,22 @@ export function useComposerDrafts({
       const prev = composerImagesRef.current.get(key) ?? [];
       if (prev.length + valid.length > MAX_IMAGES_PER_MESSAGE) {
         setError(t("composer.tooManyImages", { count: MAX_IMAGES_PER_MESSAGE }));
+        return;
+      }
+      const prevBytes = prev.reduce(
+        (sum, item) => sum + (Number.isFinite(item.file?.size) ? item.file.size : 0),
+        0,
+      );
+      const addedBytes = valid.reduce(
+        (sum, file) => sum + (Number.isFinite(file.size) ? file.size : 0),
+        0,
+      );
+      if (prevBytes + addedBytes > MAX_TOTAL_IMAGE_BYTES) {
+        setError(
+          t("composer.imagesTotalTooLarge", {
+            limit: Math.round(MAX_TOTAL_IMAGE_BYTES / (1024 * 1024)),
+          }),
+        );
         return;
       }
       const newItems: DraftImage[] = valid.map((file) => {
