@@ -200,3 +200,59 @@ test("scrollMatchIntoView 先滚动内层可滚动容器再定位外层消息容
     else global.window = prevWindow;
   }
 });
+
+test("useChatScroll.syncStickBottom 在短对话和未离底时恢复跟随，离底时显示回到底部按钮", () => {
+  const slots = [];
+  let cursor = 0;
+  const react = {
+    useState(initial) {
+      const i = cursor++;
+      if (!slots[i]) {
+        const slot = { value: initial };
+        slot.set = (next) => {
+          slot.value = typeof next === "function" ? next(slot.value) : next;
+        };
+        slots[i] = slot;
+      }
+      return [slots[i].value, slots[i].set];
+    },
+    useRef(initial) {
+      const i = cursor++;
+      return (slots[i] ??= { current: initial });
+    },
+    useCallback(fn) {
+      return fn;
+    },
+    useEffect() {},
+    useLayoutEffect() {},
+  };
+  const { useChatScroll } = loadTs("src/renderer/src/native/useChatScroll.ts", {
+    react,
+  });
+  const render = () => {
+    cursor = 0;
+    return useChatScroll();
+  };
+
+  // 短对话（完全适配视口）：detach 后对账恢复 stickBottom=true 且不显示回到底部按钮
+  const s = render();
+  s.scrollRef.current = { scrollHeight: 300, scrollTop: 0, clientHeight: 500 };
+  s.detachFromBottom();
+  assert.equal(s.stickBottomRef.current, false);
+  s.syncStickBottom();
+  assert.equal(render().stickBottomRef.current, true);
+  assert.equal(render().showScrollToBottom, false);
+
+  // 长对话跳到顶部：保持脱离贴底并显示回到底部按钮
+  s.scrollRef.current = { scrollHeight: 2000, scrollTop: 100, clientHeight: 500 };
+  s.detachFromBottom();
+  s.syncStickBottom();
+  assert.equal(render().stickBottomRef.current, false);
+  assert.equal(render().showScrollToBottom, true);
+
+  // 切换会话初次沉底期间：不覆盖已重置的贴底标记
+  s.resetForSessionSwitch();
+  s.scrollRef.current = { scrollHeight: 2000, scrollTop: 0, clientHeight: 500 };
+  s.syncStickBottom();
+  assert.equal(render().stickBottomRef.current, true);
+});

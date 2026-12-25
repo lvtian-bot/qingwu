@@ -188,6 +188,7 @@ export function NativeApp({
   const {
     resetForSessionSwitch,
     detachFromBottom,
+    syncStickBottom,
     capturePrependAnchor,
     scrollToBottom,
   } = scroll;
@@ -522,7 +523,8 @@ export function NativeApp({
     setFindActiveIndex(-1);
     clearFindHighlights();
     setFindOpen(false);
-  }, []);
+    syncStickBottom();
+  }, [syncStickBottom]);
 
   const openFind = useCallback(() => {
     if (!canFindInChatRef.current) return;
@@ -568,9 +570,10 @@ export function NativeApp({
       if (container && target) {
         detachFromBottom();
         scrollMatchIntoView(container, target);
+        syncStickBottom();
       }
     },
-    [detachFromBottom, scroll.scrollRef],
+    [detachFromBottom, syncStickBottom, scroll.scrollRef],
   );
 
   const handleFindNext = useCallback(() => jumpToFindMatch(1), [jumpToFindMatch]);
@@ -610,17 +613,18 @@ export function NativeApp({
     if (nextIdx >= 0 && scroll.scrollRef.current) {
       detachFromBottom();
       scrollMatchIntoView(scroll.scrollRef.current, ranges[nextIdx]);
+      syncStickBottom();
     }
-  }, [findOpen, findQuery, detachFromBottom, scroll.scrollRef]);
+  }, [findOpen, findQuery, detachFromBottom, syncStickBottom, scroll.scrollRef]);
 
-  // 流式输出、展开折叠过程或加载更早历史时防抖刷新计数与高亮，不强行滚动视口
+  // 流式输出、展开折叠过程或加载更早历史时节流刷新计数与高亮（最多 120ms），不强行滚动视口
   useEffect(() => {
     if (!findOpen || !findQuery) return;
     const root = messagesContentRef.current;
     if (!root) return;
     let timer: ReturnType<typeof setTimeout> | null = null;
     const observer = new MutationObserver(() => {
-      if (timer !== null) clearTimeout(timer);
+      if (timer !== null) return;
       timer = setTimeout(() => {
         timer = null;
         const curRoot = messagesContentRef.current;
