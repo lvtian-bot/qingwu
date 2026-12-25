@@ -32,6 +32,9 @@ export const MAX_IMAGES_PER_MESSAGE = 20;
 export const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
 // 20MB
 
+export const MAX_TOTAL_IMAGE_BYTES = 200 * 1024 * 1024;
+// 200MB（与内置 DSH 本地附件服务默认单条消息总上限一致）
+
 export function isSupportedImage(file: File): boolean {
   if (SUPPORTED_IMAGE_TYPES.has(file.type)) return true;
   const ext = file.name.split(".").pop()?.toLowerCase();

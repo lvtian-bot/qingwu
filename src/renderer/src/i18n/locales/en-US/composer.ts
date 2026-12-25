@@ -23,6 +23,7 @@ export const composer: typeof zhComposer = {
     "Unsupported image format: {name}. Only PNG, JPEG, WebP, and GIF are supported.",
   imageTooLarge: "Image {name} exceeds the 20MB limit",
   tooManyImages: "Add up to {count} images per message",
+  imagesTotalTooLarge: "Total image size per message cannot exceed {limit}MB",
 
   cancel: "Cancel",
   selectModel: "Select model",

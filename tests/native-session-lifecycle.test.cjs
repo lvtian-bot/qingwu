@@ -59,26 +59,49 @@ function hookHarness() {
   };
 }
 
+function mockImageFile(name, sizeBytes) {
+  const file = new File([new Uint8Array([1])], name, { type: "image/png" });
+  Object.defineProperty(file, "size", { value: sizeBytes });
+  return file;
+}
+
+function loadRealImagesConstants() {
+  const { createTranslate } = loadTs("src/renderer/src/i18n/core.ts");
+  const zhDict = loadTs("src/renderer/src/i18n/locales/zh-CN/index.ts").default;
+  const zhTranslate = createTranslate(zhDict, zhDict);
+  const images = loadTs("src/renderer/src/native/images.tsx", {
+    react: hookHarness().react,
+    "../i18n": { useT: () => zhTranslate },
+    "./rpc": { rpc: async () => { throw new Error("unexpected rpc"); } },
+  });
+  return { images, zhTranslate };
+}
+
 function draftHarness(sessionId = "A") {
   const h = hookHarness();
   const currentIdRef = { current: sessionId };
+  const errors = [];
+  const { images, zhTranslate } = loadRealImagesConstants();
   const { useComposerDrafts } = loadTs(
     "src/renderer/src/native/useComposerDrafts.ts",
     {
       react: h.react,
+      "../i18n": { useT: () => zhTranslate },
       "./images": {
         isSupportedImage: (file) => file.type === "image/png",
         getImageMediaType: (file) => file.type,
-        MAX_IMAGE_BYTES: 20 * 1024 * 1024,
-        MAX_IMAGES_PER_MESSAGE: 10,
+        MAX_IMAGE_BYTES: images.MAX_IMAGE_BYTES,
+        MAX_IMAGES_PER_MESSAGE: images.MAX_IMAGES_PER_MESSAGE,
+        MAX_TOTAL_IMAGE_BYTES: images.MAX_TOTAL_IMAGE_BYTES,
         fileToBase64: async () => "AQ==",
       },
     },
   );
-  const setError = () => {};
+  const setError = (message) => errors.push(message);
   const render = () =>
     h.render(() => useComposerDrafts({ currentIdRef, setError }));
   return {
+    errors,
     render,
     select(id) {
       currentIdRef.current = id;
@@ -671,4 +694,82 @@ test("会话置顶接受引擎的完整基线、变更和替换，失败不改�
   await tick();
   assert.deepEqual(h.render().pinnedSessionIds, ["B"]);
   assert.deepEqual(h.errors, ["offline"]);
+});
+
+const MIB = 1024 * 1024;
+
+test("图片限制常量与中英文总大小提示文案一致", () => {
+  const { images } = loadRealImagesConstants();
+  assert.equal(images.MAX_IMAGES_PER_MESSAGE, 20);
+  assert.equal(images.MAX_IMAGE_BYTES, 20 * MIB);
+  assert.equal(images.MAX_TOTAL_IMAGE_BYTES, 200 * MIB);
+
+  const enComposer = loadTs("src/renderer/src/i18n/locales/en-US/composer.ts").composer;
+  assert.equal(
+    enComposer.imagesTotalTooLarge,
+    "Total image size per message cannot exceed {limit}MB",
+  );
+});
+
+test("空白页与会话内添加图片均校验单条消息 200MiB 总大小上限", () => {
+  for (const sessionId of [null, "A"]) {
+    const exact = draftHarness(sessionId);
+    const tenMax = Array.from({ length: 10 }, (_, i) =>
+      mockImageFile(`ok-${i}.png`, 20 * MIB),
+    );
+    exact.render().handleAddImages(tenMax);
+    assert.equal(exact.render().draftImages.length, 10);
+    assert.deepEqual(exact.errors, []);
+
+    const over = draftHarness(sessionId);
+    const elevenMax = Array.from({ length: 11 }, (_, i) =>
+      mockImageFile(`over-${i}.png`, 20 * MIB),
+    );
+    over.render().handleAddImages(elevenMax);
+    assert.equal(over.render().draftImages.length, 0);
+    assert.deepEqual(over.errors, ["单条消息图片总大小不能超过 200MB"]);
+  }
+});
+
+test("分批添加超过总大小时整批拒绝并保留已有图片，删除释放额度且跨会话隔离", () => {
+  const h = draftHarness("A");
+  const initial = Array.from({ length: 9 }, (_, i) =>
+    mockImageFile(`init-${i}.png`, 20 * MIB),
+  );
+  h.render().handleAddImages(initial);
+  const keptIds = h.render().draftImages.map((img) => img.id);
+  assert.equal(keptIds.length, 9);
+
+  // 再一次性加 15 MiB + 10 MiB = 25 MiB，合计 205 MiB > 200 MiB，应整批拒绝
+  h.render().handleAddImages([
+    mockImageFile("batch-1.png", 15 * MIB),
+    mockImageFile("batch-2.png", 10 * MIB),
+  ]);
+  assert.deepEqual(
+    h.render().draftImages.map((img) => img.id),
+    keptIds,
+  );
+  assert.deepEqual(h.errors, ["单条消息图片总大小不能超过 200MB"]);
+
+  // 删掉 1 张 20 MiB 后剩 160 MiB，再加 25 MiB 合计 185 MiB 应成功
+  h.render().handleRemoveDraftImage(keptIds[0]);
+  h.render().handleAddImages([
+    mockImageFile("batch-1.png", 15 * MIB),
+    mockImageFile("batch-2.png", 10 * MIB),
+  ]);
+  assert.equal(h.render().draftImages.length, 10);
+
+  // 再加 15 MiB 达到正好 200 MiB 后，不影响会话 B 和空白页独立添加图片
+  h.render().handleAddImages([mockImageFile("fill.png", 15 * MIB)]);
+  assert.equal(h.render().draftImages.length, 11);
+  assert.equal(h.errors.length, 1);
+
+  h.select("B");
+  h.render().handleAddImages([mockImageFile("b-img.png", 20 * MIB)]);
+  assert.equal(h.render().draftImages.length, 1);
+
+  h.select(null);
+  h.render().handleAddImages([mockImageFile("empty-img.png", 20 * MIB)]);
+  assert.equal(h.render().draftImages.length, 1);
+  assert.equal(h.errors.length, 1);
 });
