@@ -385,7 +385,6 @@ export type PendingKind = "approval" | "question" | "plan-review";
 /** 待决策审批（$events 瀑布）。 */
 export interface PendingApproval extends ApprovalRequestPayload {
   eventId: string;
-  clientId: string;
   /**
    * 归属会话 id：瀑布帧的 agentId。引擎里 Agent id 恒等于 Session id，
    * 所以待处理项天然属于发起它的那个会话。
@@ -396,7 +395,6 @@ export interface PendingApproval extends ApprovalRequestPayload {
 /** 待回答问答（$events 瀑布）。 */
 export interface PendingQuestion extends UserQuestionsRequestPayload {
   eventId: string;
-  clientId: string;
   sessionId: string;
 }
 

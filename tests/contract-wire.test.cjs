@@ -128,6 +128,53 @@ test("审批回执由真实桥发送 args 信封，失败保持可识别，畸�
   assert.match(malformed.error.message, /格式不合法/);
 });
 
+test("窗口重载替换全局流，重连只重放有效订阅且不受旧连接干扰", async (t) => {
+  const sockets = [];
+  class MockSocket extends EventEmitter {
+    static OPEN = 1;
+    readyState = 1;
+    sent = [];
+    constructor() {
+      super();
+      sockets.push(this);
+    }
+    send(message) { this.sent.push(JSON.parse(message)); }
+    close() {}
+  }
+  const delivered = [];
+  const win = {
+    isDestroyed: () => false,
+    webContents: { send: (channel, item) => delivered.push({ channel, item }) },
+  };
+  const { DshBridge } = loadTs("src/main/dsh-bridge.ts", { ws: MockSocket });
+  const bridge = new DshBridge(() => "http://127.0.0.1/", () => win);
+  t.after(() => bridge.stop());
+  bridge.start();
+  await Promise.resolve();
+  const old = sockets[0];
+  old.emit("open");
+  const globals = () => ["$events", "workspace/follow"].map((e) => bridge.openStream(e, {}));
+  const first = globals();
+  const current = globals();
+  assert.deepEqual(old.sent.filter((m) => m.type === "cancel").map((m) => m.streamId), first);
+  const files = ["a", "b"].map((path) => bridge.openStream("workspaceFiles/changes", { path }));
+  bridge.reconnect();
+  await Promise.resolve();
+  const active = sockets[1];
+  active.emit("open");
+  assert.deepEqual(active.sent.map((m) => m.streamId), [...current, ...files]);
+  const ready = (streamId, clientId) => JSON.stringify({
+    type: "item", streamId, value: { type: "ready", clientId },
+  });
+  active.emit("message", ready(current[0], "new"));
+  active.emit("message", ready(first[0], "orphan"));
+  old.emit("message", ready(current[0], "stale"));
+  old.emit("close");
+  assert.equal(bridge.isConnected(), true);
+  assert.deepEqual(delivered.filter((d) => d.channel === "dsh:stream-item")
+    .map((d) => d.item.value.clientId), ["new"]);
+});
+
 test("真实桥过滤畸形控制帧，并转发业务项和完整的流错误", async (t) => {
   const sockets = [];
   class MockSocket extends EventEmitter {

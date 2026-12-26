@@ -68,6 +68,7 @@ function engineHarness(rpcImpl) {
     qingwu: {
       // 订阅保持挂起：本文件只关心会话列表与投影补回，不触发 follow 帧。
       dshStreamOpen: () => new Promise(() => {}),
+      onDshConnectionChanged: () => () => {},
       dshStreamCancel: () => {},
       onDshStreamItem: () => () => {},
     },
@@ -179,6 +180,7 @@ test("切换会话后晚到的旧刷新不会覆盖新会话的上下文投影",
   global.window = {
     qingwu: {
       dshStreamOpen: () => new Promise(() => {}),
+      onDshConnectionChanged: () => () => {},
       dshStreamCancel: () => {},
       onDshStreamItem: () => () => {},
     },

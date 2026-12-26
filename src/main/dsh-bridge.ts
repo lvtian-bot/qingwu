@@ -151,6 +151,12 @@ export class DshBridge {
 
   /** 在 remote.mux 上打开一条逻辑流，payload 为具名参数（桥包 {args} 信封）。 */
   openStream(endpoint: string, payload: unknown): string {
+    // 主窗口整页重载时 React 清理不一定执行。仅这两个无参数全局端点由主窗口独占。
+    if (endpoint === "$events" || endpoint === "workspace/follow") {
+      for (const [id, stream] of this.streams) {
+        if (stream.endpoint === endpoint) this.cancelStream(id);
+      }
+    }
     const streamId = randomUUID();
     this.streams.set(streamId, { endpoint, payload });
     this.sendStreamOpen(streamId, endpoint, payload);
@@ -158,7 +164,7 @@ export class DshBridge {
   }
 
   cancelStream(streamId: string): void {
-    this.streams.delete(streamId);
+    if (!this.streams.delete(streamId)) return;
     this.sendWhenOpen({ type: "cancel", streamId });
   }
 
@@ -244,6 +250,7 @@ export class DshBridge {
     this.ws = socket;
 
     socket.on("open", () => {
+      if (this.ws !== socket) return;
       this.wsConnected = true;
       this.sendToRenderer("dsh:connection-status", true);
       for (const [streamId, stream] of this.streams) {
@@ -252,6 +259,8 @@ export class DshBridge {
     });
 
     socket.on("message", (data) => {
+      // 手动重连会复用逻辑流 ID，旧连接迟到的 ready 不能覆盖当前回执身份。
+      if (this.ws !== socket) return;
       let message: ReturnType<typeof parseDshStreamMessage>;
       try {
         message = parseDshStreamMessage(JSON.parse(String(data)));
@@ -275,6 +284,7 @@ export class DshBridge {
     });
 
     socket.on("close", () => {
+      if (this.ws !== socket) return;
       this.ws = null;
       this.wsConnected = false;
       this.sendToRenderer("dsh:connection-status", false);

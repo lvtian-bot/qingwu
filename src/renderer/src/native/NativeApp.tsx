@@ -245,9 +245,8 @@ export function NativeApp({
     liveReasoning,
     reasoningActive,
     approvals,
-    setApprovals,
     questions,
-    setQuestions,
+    removePending,
     currentEventsClientId,
     hostCommands,
     skills,
@@ -970,7 +969,7 @@ export function NativeApp({
     outcome: "allowed-once" | "rejected",
   ) => {
     scrollToBottom("auto");
-    const clientId = approval.clientId || currentEventsClientId() || "";
+    const clientId = currentEventsClientId();
     if (!clientId) {
       setError(t("chat.errors.eventStreamNotReady"));
       return;
@@ -983,19 +982,19 @@ export function NativeApp({
       setError(t("chat.errors.approvalSubmitFailed", { message: result.error.message }));
       return;
     }
-    setApprovals((prev) => prev.filter((a) => a.eventId !== approval.eventId));
+    removePending(approval.eventId);
   };
 
   /**
    * 回答一个提问请求：一次提交该请求下所有题目的答案（引擎按题回填，缺题会变成不完整回答）。
-   * 回执用的 clientId 优先取请求携带值，为空时回落到当前事件流（重连竞态下可能尚未写入）。
+   * 引擎会向新连接重发待处理请求，回执须使用当前事件流的 clientId。
    */
   const handleQuestionAnswer = async (
     question: PendingQuestion,
     answers: UserQuestionAnswer[],
   ): Promise<boolean> => {
     scrollToBottom("auto");
-    const clientId = question.clientId || currentEventsClientId() || "";
+    const clientId = currentEventsClientId();
     if (!clientId) {
       setError(t("chat.errors.eventStreamNotReady"));
       return false;
@@ -1009,9 +1008,7 @@ export function NativeApp({
         setError(t("chat.errors.answerSubmitFailed", { message: result.error.message }));
         return false;
       }
-      setQuestions((prev) =>
-        prev.filter((q) => q.eventId !== question.eventId),
-      );
+      removePending(question.eventId);
       return true;
     } catch (err) {
       setError(toErrMsg(err));
@@ -1026,7 +1023,7 @@ export function NativeApp({
   const handleQuestionDismiss = async (
     question: PendingQuestion,
   ): Promise<boolean> => {
-    const clientId = question.clientId || currentEventsClientId() || "";
+    const clientId = currentEventsClientId();
     if (!clientId) {
       setError(t("chat.errors.eventStreamNotReady"));
       return false;
@@ -1044,9 +1041,7 @@ export function NativeApp({
         setError(t("chat.errors.dismissFailed", { message: result.error.message }));
         return false;
       }
-      setQuestions((prev) =>
-        prev.filter((q) => q.eventId !== question.eventId),
-      );
+      removePending(question.eventId);
       return true;
     } catch (err) {
       setError(toErrMsg(err));

@@ -312,9 +312,13 @@ const record = (seq) => ({
   event: { seq, time: seq, type: "turn/start", data: {} },
 });
 
-function streamHarness(workspaceRpc) {
+function streamHarness(workspaceRpc, { delayGlobal = false } = {}) {
   const h = hookHarness();
   const listeners = new Set();
+  const connectionListeners = new Set();
+  const globals = [];
+  const notices = [];
+  let translate = loadTs("src/renderer/src/i18n/index.tsx").fallbackTranslate;
   const opens = [];
   const pages = [];
   const errors = [];
@@ -324,7 +328,12 @@ function streamHarness(workspaceRpc) {
   global.window = {
     qingwu: {
       dshStreamOpen(endpoint, payload) {
-        if (endpoint !== "session/follow") return Promise.resolve(endpoint);
+        if (endpoint !== "session/follow") {
+          const pending = deferred();
+          globals.push({ endpoint, ...pending });
+          if (!delayGlobal) pending.resolve(endpoint);
+          return pending.promise;
+        }
         const pending = deferred();
         opens.push({ ...pending, payload });
         return pending.promise;
@@ -336,12 +345,18 @@ function streamHarness(workspaceRpc) {
         listeners.add(fn);
         return () => listeners.delete(fn);
       },
+      onDshConnectionChanged(fn) {
+        connectionListeners.add(fn);
+        return () => connectionListeners.delete(fn);
+      },
+      showNotification(notice) { notices.push(notice); },
     },
   };
   const { useEngineStreams } = loadTs(
     "src/renderer/src/native/useEngineStreams.ts",
     {
       react: h.react,
+      "../i18n": { useT: () => translate },
       "./ContextMeter": { movesContextMeter: () => false },
       "./rpc": {
         toErrMsg: (err) => err.message,
@@ -387,13 +402,23 @@ function streamHarness(workspaceRpc) {
   return {
     render,
     opens,
+    globals,
+    notices,
+    unmount: h.unmount,
+    changeLanguage(language) {
+      translate = (key) => language + "/" + key;
+      render();
+      h.commit();
+    },
+    connection: (connected) => connectionListeners.forEach((fn) => fn(connected)),
+    stream: (endpoint, value, streamId = endpoint) =>
+      listeners.forEach((fn) => fn({ endpoint, value, streamId })),
     pages,
     errors,
     cancelled,
     emit,
-    workspace: (value) => listeners.forEach((fn) => fn({ endpoint: "workspace/follow", value })),
-    remote: (event, ...args) => listeners.forEach((fn) =>
-      fn({ endpoint: "$events", value: { type: "emit", event, args } })),
+    workspace(value) { this.stream("workspace/follow", value); },
+    remote(event, ...args) { this.stream("$events", { type: "emit", event, args }); },
     get currentId() { return currentIdRef.current; },
     snapshot,
     get anchors() {
@@ -414,6 +439,102 @@ function streamHarness(workspaceRpc) {
     },
   };
 }
+
+test("切换语言保留全局流和当前会话，通知用最新语言，卸载取消全部订阅", async () => {
+  const h = streamHarness();
+  await h.connect();
+  for (const lang of ["en", "zh", "en"]) h.changeLanguage(lang);
+  assert.deepEqual(h.globals.map((s) => s.endpoint), ["$events", "workspace/follow"]);
+  assert.equal(h.opens.length, 1);
+  assert.deepEqual(h.cancelled, []);
+  h.stream("$events", { type: "ready", clientId: "client" });
+  h.stream("$events", { type: "waterfall", event: "approval/request", eventId: "a" });
+  assert.deepEqual(h.notices.map((n) => n.title), ["en/chat.notify.pendingTitle"]);
+  h.unmount();
+  assert.deepEqual(h.cancelled.sort(), ["$events", "A", "workspace/follow"]);
+  h.stream("$events", { type: "waterfall", event: "approval/request", eventId: "b" });
+  assert.equal(h.notices.length, 1);
+});
+
+test("全局流首帧早于打开回执时按流号回放，忽略旧流和其他端点的错误", async () => {
+  const h = streamHarness(undefined, { delayGlobal: true });
+  h.select(null);
+  h.changeLanguage("en");
+  h.stream("$events", { type: "ready", clientId: "client" }, "new");
+  h.stream("$events", { type: "ready", clientId: "other" }, "old");
+  h.stream("$events", { type: "waterfall", event: "approval/request", eventId: "a" }, "old");
+  h.stream("workspace/follow", { type: "pinned", pinnedSessionIds: ["A"] }, "ws");
+  assert.equal(h.render().currentEventsClientId(), null);
+  h.globals[1].resolve("ws");
+  h.globals[0].resolve("new");
+  await tick();
+  assert.equal(h.render().currentEventsClientId(), "client");
+  assert.deepEqual(h.render().pinnedSessionIds, ["A"]);
+  h.stream("workspace/follow", { type: "pinned", pinnedSessionIds: [] }, "old");
+  h.stream("$events", { type: "waterfall", event: "user-questions/request", eventId: "q" }, "old");
+  const error = { type: "stream/error", error: { message: "流错误" } };
+  h.stream("$events", error, "old");
+  h.stream("job/follow", error);
+  assert.deepEqual(h.notices, []);
+  assert.deepEqual(h.errors, []);
+  assert.deepEqual(h.render().pinnedSessionIds, ["A"]);
+  h.stream("$events", error, "new");
+  assert.deepEqual(h.errors, ["流错误"]);
+  assert.equal(h.render().currentEventsClientId(), null);
+});
+
+test("回执前断线丢弃旧连接首帧，工作区打开失败不影响事件流", async () => {
+  const h = streamHarness(undefined, { delayGlobal: true });
+  h.select(null);
+  h.stream("$events", { type: "ready", clientId: "old" });
+  h.connection(false);
+  h.globals[0].resolve("$events");
+  h.globals[1].reject(new Error("工作区不可用"));
+  await tick();
+  assert.equal(h.render().currentEventsClientId(), null);
+  assert.match(h.errors[0], /工作区不可用/);
+  h.connection(true);
+  h.stream("$events", { type: "ready", clientId: "new" });
+  assert.equal(h.render().currentEventsClientId(), "new");
+  h.unmount();
+  assert.deepEqual(h.cancelled, ["$events"]);
+});
+
+test("先卸载再收到全局流回执，补取消迟到的流且不报旧错误", async () => {
+  const h = streamHarness(undefined, { delayGlobal: true });
+  h.select(null);
+  h.unmount();
+  h.globals[0].resolve("late");
+  h.globals[1].reject(new Error("过期"));
+  await tick();
+  assert.deepEqual(h.cancelled, ["late"]);
+  assert.deepEqual(h.errors, []);
+});
+
+test("重连重发审批和问答只提醒一次，保留原卡片并使用新连接回执", async () => {
+  const h = streamHarness();
+  await h.connect();
+  const deliver = (clientId) => {
+    h.stream("$events", { type: "ready", clientId });
+    for (const event of ["approval/request", "user-questions/request"]) {
+      h.stream("$events", { type: "waterfall", event, eventId: event, agentId: "A" });
+    }
+  };
+  deliver("first");
+  const initial = h.render();
+  h.connection(false);
+  assert.equal(initial.currentEventsClientId(), null);
+  h.connection(true);
+  deliver("second");
+  assert.equal(initial.currentEventsClientId(), "second");
+  assert.equal(h.notices.length, 2);
+  assert.equal(h.render().approvals, initial.approvals);
+  assert.equal(h.render().questions, initial.questions);
+  h.stream("$events", { type: "cancel", eventId: "approval/request" });
+  h.render().removePending("user-questions/request");
+  assert.deepEqual(h.render().approvals, []);
+  assert.deepEqual(h.render().questions, []);
+});
 
 test("外部删除只清除被删会话的摘要和选中状态", async () => {
   const h = streamHarness();
