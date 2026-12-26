@@ -167,6 +167,8 @@ export function useEngineStreams({
   const sessionsRef = useRef<SessionSummary[]>([]);
   sessionsRef.current = sessions;
   const [workspaces, setWorkspaces] = useState<WorkspaceView[]>([]);
+  // 全局通知只表示目录有变，具体数据由打开的定时任务页读取。
+  const [scheduleChangeCount, setScheduleChangeCount] = useState(0);
   /** 宿主全量已归档会话集合：列表与分组必须主动排除，解归档前不显示。 */
   const [archivedSessionIds, setArchivedSessionIds] = useState<string[]>([]);
   const [pinnedSessionIds, setPinnedSessionIds] = useState<readonly string[]>([]);
@@ -437,6 +439,8 @@ export function useEngineStreams({
           if (currentIdRef.current === sessionId) setError(message);
         } else if (frame.event === "api-session/activity") {
           scheduleRefresh();
+        } else if (frame.event === "schedule/changed") {
+          setScheduleChangeCount((count) => count + 1);
         }
         return;
       }
@@ -849,6 +853,7 @@ export function useEngineStreams({
     setSessions,
     workspaces,
     setWorkspaces,
+    scheduleChangeCount,
     archivedSessionIds,
     setArchivedSessionIds,
     pinnedSessionIds,

@@ -440,6 +440,55 @@ function streamHarness(workspaceRpc, { delayGlobal = false } = {}) {
   };
 }
 
+test("定时任务跟随全局通知刷新，忽略旧目录回复，断线后等重连再读取", async () => {
+  const streams = streamHarness();
+  await streams.connect();
+  const page = hookHarness();
+  const reads = [];
+  const { useScheduleTasks } = loadTs("src/renderer/src/native/useScheduleTasks.ts", {
+    react: page.react,
+    "../i18n": { useT: () => (key) => key },
+    "./rpc": { rpc(endpoint) {
+      assert.equal(endpoint, "schedule/catalog");
+      const read = deferred();
+      reads.push(read);
+      return read.promise;
+    } },
+  });
+  function render(connected = true) {
+    const { scheduleChangeCount } = streams.render();
+    const state = page.render(() => useScheduleTasks(scheduleChangeCount, connected));
+    page.commit();
+    return state;
+  }
+  render();
+  streams.remote("unrelated");
+  render();
+  assert.equal(reads.length, 1);
+  streams.remote("schedule/changed");
+  render();
+  assert.equal(reads.length, 2);
+  reads[1].resolve([{ id: "new" }]);
+  reads[0].resolve([{ id: "old" }]);
+  await tick();
+  assert.deepEqual(render().entries, [{ id: "new" }]);
+  streams.remote("schedule/changed");
+  render();
+  render(false);
+  reads[2].reject(new Error("旧连接"));
+  await tick();
+  streams.remote("schedule/changed");
+  assert.equal(render(false).loadError, null);
+  assert.equal(reads.length, 3);
+  render();
+  assert.equal(reads.length, 4);
+  reads[3].resolve([]);
+  await tick();
+  assert.deepEqual(render().entries, []);
+  page.unmount();
+  streams.unmount();
+});
+
 test("切换语言保留全局流和当前会话，通知用最新语言，卸载取消全部订阅", async () => {
   const h = streamHarness();
   await h.connect();

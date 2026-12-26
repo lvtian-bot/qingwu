@@ -112,6 +112,32 @@ test("RRULE 任务能显示并打开，已结束任务时间控件禁用", () =>
   }
 });
 
+test("目录刷新保留正在编辑的草稿和保存时使用的原版本", async () => {
+  const entry = { ...base, kind: "at", status: "active", updatedAt: "v1" };
+  const h = harness([entry]);
+  try {
+    let submitted;
+    h.tasks.updateTask = async (version, patch) => {
+      submitted = { version, patch };
+      throw new Error("schedule_conflict");
+    };
+    h.tasks.refresh = async () => {};
+    find(h.render(), (n) => n.type?.name === "ScheduleTaskRow")[0].props.onToggle();
+    const detail = find(h.render(), (n) => n.type?.name === "ScheduleTaskDetail")[0];
+    h.resetHooks();
+    const prompt = (body) => find(body, (n) => n.type === "textarea")[0].props;
+    prompt(h.render(detail.type, detail.props)).onChange({ target: { value: "未保存" } });
+    const changed = { ...detail.props, entry: { ...entry, prompt: "外部修改", updatedAt: "v2" } };
+    h.render(detail.type, changed);
+    const body = h.render(detail.type, changed);
+    assert.equal(prompt(body).value, "未保存");
+    assert.equal(find(body, (n) => n.props?.className === "native-schedule-external").length, 1);
+    find(body, (n) => n.props?.children === "schedule.task.save")[0].props.onClick();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(submitted, { version: "v1", patch: { prompt: "未保存" } });
+  } finally { h.cleanup(); }
+});
+
 test("历史记录未命中显示错误而不是当成记录", async () => {
   const entry = { ...base, kind: "at", status: "active" };
   const h = harness([entry]);

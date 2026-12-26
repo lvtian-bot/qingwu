@@ -4,8 +4,8 @@
  * 引擎 0.2.2 起，单个任务的修改与删除合为 schedule/edit（以 action 区分），
  * 并发保护由 expectedUpdatedAt 版本号承担；另提供宿主级的「清除全部已结束任务」。
  *
- * 当前界面未消费全局流中的 schedule/changed 事件，列表以「打开页面拉取 +
- * 每次操作成功后重拉」保持新鲜；重连后由边沿触发刷新。
+ * 仅在任务页挂载期间随全局 schedule/changed 通知重读目录。
+ * 保留操作成功与重连后的主动刷新，避免漏掉断线期间的变化。
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useT } from "../i18n";
@@ -60,7 +60,7 @@ class ScheduleEditRejected extends Error {
 }
 
 export function useScheduleTasks(
-  active: boolean,
+  changeCount: number,
   dshConnected: boolean | undefined,
 ): ScheduleTasksState {
   const t = useT();
@@ -89,11 +89,15 @@ export function useScheduleTasks(
     }
   }, []);
 
-  // 页面打开与连接状态变化时（重新）拉取；连接中断时跳过请求
+  // 页面打开、目录变更或重连时读取。断线或退出页面后忽略旧请求。
   useEffect(() => {
-    if (!active || dshConnected === false) return;
+    if (dshConnected === false) {
+      setLoading(false);
+      return;
+    }
     void refresh();
-  }, [active, dshConnected, refresh]);
+    return () => { generationRef.current++; };
+  }, [changeCount, dshConnected, refresh]);
 
   /** 统一的 edit 调用：不检查 code 会把未生效的操作当成成功。 */
   const edit = useCallback(
