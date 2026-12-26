@@ -3,11 +3,15 @@
  * CSS Custom Highlight API 高亮与滚动定位。
  */
 
+export type WhitespaceMode = "collapse" | "pre-line" | "preserve";
+
 export interface TextSegmentInput<TNode> {
   node: TNode;
   text: string;
   /** 与上一段之间是否存在块级边界或换行（插入 '\n' 避免跨段误连）。 */
   blockBreakBefore?: boolean;
+  /** 渲染元素的空白处理模式，缺省按 HTML 默认折叠规则（normal）处理。 */
+  whitespaceMode?: WhitespaceMode;
 }
 
 export interface TextSegment<TNode> {
@@ -15,6 +19,10 @@ export interface TextSegment<TNode> {
   text: string;
   start: number;
   end: number;
+  /** 与标准化 text 逐 UTF-16 码元对应的原始节点起始偏移。 */
+  rawStarts: number[];
+  /** 与标准化 text 逐 UTF-16 码元对应的原始节点结束偏移。 */
+  rawEnds: number[];
 }
 
 export interface TextIndex<TNode> {
@@ -42,6 +50,21 @@ function toSameLengthLower(text: string): string {
   return result;
 }
 
+function isAsciiWhitespace(code: number): boolean {
+  // HTML/CSS 空白折叠仅作用于 ASCII 空白（space、tab、LF、CR、FF），不折叠 NBSP/全角空格
+  return (
+    code === 0x20 ||
+    code === 0x09 ||
+    code === 0x0a ||
+    code === 0x0d ||
+    code === 0x0c
+  );
+}
+
+function isInlineAsciiWhitespace(code: number): boolean {
+  return code === 0x20 || code === 0x09 || code === 0x0c;
+}
+
 export function buildTextIndex<TNode>(
   items: TextSegmentInput<TNode>[],
 ): TextIndex<TNode> {
@@ -49,18 +72,115 @@ export function buildTextIndex<TNode>(
   let fullText = "";
   let lowerText = "";
   let hasContent = false;
+  let pendingBlockBreak = false;
+  let atBlockStart = true;
+  let prevEndedWithCollapsedSpace = false;
 
   for (const item of items) {
+    if (item.blockBreakBefore) {
+      if (hasContent) pendingBlockBreak = true;
+      atBlockStart = true;
+      prevEndedWithCollapsedSpace = false;
+    }
     if (!item.text) continue;
-    if (hasContent && item.blockBreakBefore) {
+
+    const raw = item.text;
+    const mode = item.whitespaceMode ?? "collapse";
+    let normText = "";
+    const rawStarts: number[] = [];
+    const rawEnds: number[] = [];
+
+    if (mode === "preserve") {
+      for (let i = 0; i < raw.length; i++) {
+        normText += raw[i];
+        rawStarts.push(i);
+        rawEnds.push(i + 1);
+      }
+      if (normText.length > 0) {
+        atBlockStart = false;
+        prevEndedWithCollapsedSpace = false;
+      }
+    } else if (mode === "pre-line") {
+      let i = 0;
+      while (i < raw.length) {
+        const code = raw.charCodeAt(i);
+        if (code === 0x0d || code === 0x0a) {
+          const end =
+            code === 0x0d && raw.charCodeAt(i + 1) === 0x0a ? i + 2 : i + 1;
+          normText += "\n";
+          rawStarts.push(i);
+          rawEnds.push(end);
+          atBlockStart = true;
+          prevEndedWithCollapsedSpace = false;
+          i = end;
+          continue;
+        }
+        if (isInlineAsciiWhitespace(code)) {
+          const wsStart = i;
+          while (i < raw.length && isInlineAsciiWhitespace(raw.charCodeAt(i))) {
+            i++;
+          }
+          if (!atBlockStart && !prevEndedWithCollapsedSpace) {
+            normText += " ";
+            rawStarts.push(wsStart);
+            rawEnds.push(i);
+            prevEndedWithCollapsedSpace = true;
+          }
+          continue;
+        }
+        normText += raw[i];
+        rawStarts.push(i);
+        rawEnds.push(i + 1);
+        atBlockStart = false;
+        prevEndedWithCollapsedSpace = false;
+        i++;
+      }
+    } else {
+      let i = 0;
+      while (i < raw.length) {
+        const code = raw.charCodeAt(i);
+        if (isAsciiWhitespace(code)) {
+          const wsStart = i;
+          while (i < raw.length && isAsciiWhitespace(raw.charCodeAt(i))) {
+            i++;
+          }
+          if (!atBlockStart && !prevEndedWithCollapsedSpace) {
+            normText += " ";
+            rawStarts.push(wsStart);
+            rawEnds.push(i);
+            prevEndedWithCollapsedSpace = true;
+          }
+          continue;
+        }
+        normText += raw[i];
+        rawStarts.push(i);
+        rawEnds.push(i + 1);
+        atBlockStart = false;
+        prevEndedWithCollapsedSpace = false;
+        i++;
+      }
+    }
+
+    if (normText.length === 0) continue;
+
+    if (pendingBlockBreak) {
       fullText += "\n";
       lowerText += "\n";
+      pendingBlockBreak = false;
     }
+
     const start = fullText.length;
-    fullText += item.text;
-    lowerText += toSameLengthLower(item.text);
+    fullText += normText;
+    lowerText += toSameLengthLower(normText);
     const end = fullText.length;
-    segments.push({ node: item.node, text: item.text, start, end });
+    segments.push({
+      node: item.node,
+      text: normText,
+      start,
+      end,
+      rawStarts,
+      rawEnds,
+    });
     hasContent = true;
   }
 
@@ -119,11 +239,13 @@ export function findMatchesInIndex<TNode>(
     const startSeg = index.segments[startIdx];
     const endSeg = index.segments[endIdx];
     if (startSeg && endSeg) {
+      const localStart = clampOffset(found - startSeg.start, startSeg.text.length - 1);
+      const localLast = clampOffset(matchEnd - 1 - endSeg.start, endSeg.text.length - 1);
       matches.push({
         startNode: startSeg.node,
-        startOffset: clampOffset(found - startSeg.start, startSeg.text.length),
+        startOffset: startSeg.rawStarts[localStart],
         endNode: endSeg.node,
-        endOffset: clampOffset(matchEnd - endSeg.start, endSeg.text.length),
+        endOffset: endSeg.rawEnds[localLast],
       });
     }
     pos = matchEnd;
@@ -226,12 +348,16 @@ const BLOCK_TAGS = new Set([
   "UL",
 ]);
 
+interface HighlightInstanceLike {
+  add(range: AbstractRange): void;
+}
+
 interface HighlightRegistryLike {
   set(name: string, highlight: unknown): void;
   delete(name: string): boolean;
 }
 
-type HighlightCtorLike = new (...ranges: AbstractRange[]) => unknown;
+type HighlightCtorLike = new () => HighlightInstanceLike;
 
 function getHighlightApi(): {
   registry: HighlightRegistryLike;
@@ -247,25 +373,47 @@ function getHighlightApi(): {
   return { registry: g.CSS.highlights, HighlightCtor: g.Highlight };
 }
 
-function isElementVisible(
+interface ElementMeta {
+  visible: boolean;
+  whitespaceMode: WhitespaceMode;
+}
+
+function parseWhitespaceMode(whiteSpace: string): WhitespaceMode {
+  if (
+    whiteSpace === "pre" ||
+    whiteSpace === "pre-wrap" ||
+    whiteSpace === "break-spaces"
+  ) {
+    return "preserve";
+  }
+  if (whiteSpace === "pre-line") {
+    return "pre-line";
+  }
+  return "collapse";
+}
+
+function getElementMeta(
   el: Element,
-  cache: Map<Element, boolean>,
-): boolean {
+  cache: Map<Element, ElementMeta>,
+): ElementMeta {
   const cached = cache.get(el);
   if (cached !== undefined) return cached;
-  if (el.hasAttribute("hidden")) {
-    cache.set(el, false);
-    return false;
-  }
   const style = window.getComputedStyle(el);
-  if (style.display === "none" || style.visibility === "hidden") {
-    cache.set(el, false);
-    return false;
+  const whitespaceMode = parseWhitespaceMode(style.whiteSpace);
+  if (
+    el.hasAttribute("hidden") ||
+    style.display === "none" ||
+    style.visibility === "hidden"
+  ) {
+    const meta = { visible: false, whitespaceMode };
+    cache.set(el, meta);
+    return meta;
   }
   const parent = el.parentElement;
-  const visible = parent ? isElementVisible(parent, cache) : true;
-  cache.set(el, visible);
-  return visible;
+  const visible = parent ? getElementMeta(parent, cache).visible : true;
+  const meta = { visible, whitespaceMode };
+  cache.set(el, meta);
+  return meta;
 }
 
 function getNearestBlockAncestor(el: Element, root: HTMLElement): Element {
@@ -280,7 +428,7 @@ function getNearestBlockAncestor(el: Element, root: HTMLElement): Element {
 export function collectMatchesInDom(root: HTMLElement, query: string): Range[] {
   if (!query) return [];
   const items: TextSegmentInput<Text>[] = [];
-  const visibilityCache = new Map<Element, boolean>();
+  const metaCache = new Map<Element, ElementMeta>();
   const walker = document.createTreeWalker(
     root,
     NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT,
@@ -294,7 +442,7 @@ export function collectMatchesInDom(root: HTMLElement, query: string): Range[] {
     if (node.nodeType === Node.ELEMENT_NODE) {
       const el = node as Element;
       if (el.tagName === "BR") {
-        if (!el.closest(FIND_IGNORE_SELECTOR) && isElementVisible(el, visibilityCache)) {
+        if (!el.closest(FIND_IGNORE_SELECTOR) && getElementMeta(el, metaCache).visible) {
           pendingBreak = true;
         }
       }
@@ -307,12 +455,18 @@ export function collectMatchesInDom(root: HTMLElement, query: string): Range[] {
     const parent = textNode.parentElement;
     if (!parent) continue;
     if (parent.closest(FIND_IGNORE_SELECTOR)) continue;
-    if (!isElementVisible(parent, visibilityCache)) continue;
+    const meta = getElementMeta(parent, metaCache);
+    if (!meta.visible) continue;
 
     const block = getNearestBlockAncestor(parent, root);
     const blockBreakBefore =
       pendingBreak || (lastBlock !== null && block !== lastBlock);
-    items.push({ node: textNode, text, blockBreakBefore });
+    items.push({
+      node: textNode,
+      text,
+      blockBreakBefore,
+      whitespaceMode: meta.whitespaceMode,
+    });
     pendingBreak = false;
     lastBlock = block;
   }
@@ -341,13 +495,19 @@ export function applyFindHighlights(ranges: Range[], activeIndex: number): void 
     api.registry.delete(HIGHLIGHT_ACTIVE);
     return;
   }
-  api.registry.set(HIGHLIGHT_ALL, new api.HighlightCtor(...ranges));
+  const allHighlight = new api.HighlightCtor();
+  for (const range of ranges) {
+    allHighlight.add(range);
+  }
+  api.registry.set(HIGHLIGHT_ALL, allHighlight);
   const active =
     activeIndex >= 0 && activeIndex < ranges.length
       ? ranges[activeIndex]
       : null;
   if (active) {
-    api.registry.set(HIGHLIGHT_ACTIVE, new api.HighlightCtor(active));
+    const activeHighlight = new api.HighlightCtor();
+    activeHighlight.add(active);
+    api.registry.set(HIGHLIGHT_ACTIVE, activeHighlight);
   } else {
     api.registry.delete(HIGHLIGHT_ACTIVE);
   }

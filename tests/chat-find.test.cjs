@@ -11,6 +11,7 @@ const {
   extractSeedSelection,
   resolveActiveMatchIndex,
   scrollMatchIntoView,
+  applyFindHighlights,
   FIND_IGNORE_SELECTOR,
 } = loadTs("src/renderer/src/native/chat-find.ts");
 
@@ -255,4 +256,159 @@ test("useChatScroll.syncStickBottom 在短对话和未离底时恢复跟随，�
   s.scrollRef.current = { scrollHeight: 2000, scrollTop: 0, clientHeight: 500 };
   s.syncStickBottom();
   assert.equal(render().stickBottomRef.current, true);
+});
+
+function extractRawMatchText(rawTexts, index, match) {
+  const segments = index.segments;
+  const startSeg = segments.findIndex((s) => s.node === match.startNode);
+  const endSeg = segments.findIndex((s) => s.node === match.endNode);
+  if (startSeg === endSeg) {
+    return rawTexts.get(match.startNode).slice(match.startOffset, match.endOffset);
+  }
+  let out = rawTexts.get(match.startNode).slice(match.startOffset);
+  for (let i = startSeg + 1; i < endSeg; i++) {
+    out += rawTexts.get(segments[i].node);
+  }
+  out += rawTexts.get(match.endNode).slice(0, match.endOffset);
+  return out;
+}
+
+test("折叠空白与软换行标准化后短语可匹配且保留精确原始 DOM 偏移", () => {
+  const n1 = { id: "soft" };
+  const n2 = { id: "multi" };
+  const n3 = { id: "cross1" };
+  const n4 = { id: "cross2" };
+  const nLead = { id: "lead" };
+  const nBlock1 = { id: "b1" };
+  const nWs = { id: "ws" };
+  const nBlock2 = { id: "b2" };
+
+  // 软换行与连续空白均折叠为单空格
+  const softRaw = "hello\nworld";
+  const softIdx = buildTextIndex([{ node: n1, text: softRaw }]);
+  const softMatches = findMatchesInIndex(softIdx, "hello world");
+  assert.equal(softMatches.length, 1);
+  assert.deepEqual(softMatches[0], {
+    startNode: n1,
+    startOffset: 0,
+    endNode: n1,
+    endOffset: softRaw.length,
+  });
+  const worldMatch = findMatchesInIndex(softIdx, "world");
+  assert.deepEqual(worldMatch[0], {
+    startNode: n1,
+    startOffset: 6,
+    endNode: n1,
+    endOffset: 11,
+  });
+
+  const multiRaw = "hello   \n\t  world";
+  const multiIdx = buildTextIndex([{ node: n2, text: multiRaw }]);
+  const multiMatches = findMatchesInIndex(multiIdx, "hello world");
+  assert.equal(multiMatches.length, 1);
+  assert.deepEqual(multiMatches[0], {
+    startNode: n2,
+    startOffset: 0,
+    endNode: n2,
+    endOffset: multiRaw.length,
+  });
+
+  // 跨 inline 节点折叠连续空白
+  const rawTexts = new Map([
+    [n3, "hello "],
+    [n4, "   \n world"],
+  ]);
+  const crossIdx = buildTextIndex([
+    { node: n3, text: rawTexts.get(n3) },
+    { node: n4, text: rawTexts.get(n4) },
+  ]);
+  const crossMatches = findMatchesInIndex(crossIdx, "hello world");
+  assert.equal(crossMatches.length, 1);
+  assert.deepEqual(crossMatches[0], {
+    startNode: n3,
+    startOffset: 0,
+    endNode: n4,
+    endOffset: 10,
+  });
+  assert.equal(
+    extractRawMatchText(rawTexts, crossIdx, crossMatches[0]),
+    "hello    \n world",
+  );
+
+  // 块首纯缩进与块间空白节点不产生多余空格且不吞掉块级边界
+  const blockIdx = buildTextIndex([
+    { node: nLead, text: "   \n" },
+    { node: nBlock1, text: "Foo" },
+    { node: nWs, text: "   ", blockBreakBefore: true },
+    { node: nBlock2, text: "Bar" },
+  ]);
+  assert.equal(blockIdx.fullText, "Foo\nBar");
+  assert.deepEqual(findMatchesInIndex(blockIdx, "foobar"), []);
+  assert.deepEqual(findMatchesInIndex(blockIdx, "foo bar"), []);
+});
+
+test("preserve 与 pre-line 模式正确处理字面空白与换行", () => {
+  const nPre = { id: "pre" };
+  const preRaw = "hello\n  world";
+  const preIdx = buildTextIndex([
+    { node: nPre, text: preRaw, whitespaceMode: "preserve" },
+  ]);
+  assert.deepEqual(findMatchesInIndex(preIdx, "hello world"), []);
+  const indentMatch = findMatchesInIndex(preIdx, "  world");
+  assert.equal(indentMatch.length, 1);
+  assert.deepEqual(indentMatch[0], {
+    startNode: nPre,
+    startOffset: 6,
+    endNode: nPre,
+    endOffset: preRaw.length,
+  });
+
+  const nPreLine = { id: "pre-line" };
+  const preLineRaw = "  alpha   beta\r\n  gamma\tdelta";
+  const preLineIdx = buildTextIndex([
+    { node: nPreLine, text: preLineRaw, whitespaceMode: "pre-line" },
+  ]);
+  assert.equal(preLineIdx.fullText, "alpha beta\ngamma delta");
+  const m1 = findMatchesInIndex(preLineIdx, "alpha beta");
+  assert.equal(m1.length, 1);
+  assert.equal(preLineRaw.slice(m1[0].startOffset, m1[0].endOffset), "alpha   beta");
+  const m2 = findMatchesInIndex(preLineIdx, "gamma delta");
+  assert.equal(m2.length, 1);
+  assert.equal(preLineRaw.slice(m2[0].startOffset, m2[0].endOffset), "gamma\tdelta");
+});
+
+test("applyFindHighlights 逐条添加超大结果集不触发参数展开溢出", () => {
+  const prevCss = globalThis.CSS;
+  const prevHighlight = globalThis.Highlight;
+  const registry = new Map();
+  let ctorArgCount = 0;
+
+  class MockHighlight {
+    constructor(...args) {
+      ctorArgCount += args.length;
+      this.items = [];
+    }
+    add(range) {
+      this.items.push(range);
+    }
+  }
+
+  globalThis.CSS = { highlights: registry };
+  globalThis.Highlight = MockHighlight;
+  try {
+    const total = 200_000;
+    const ranges = new Array(total);
+    for (let i = 0; i < total; i++) {
+      ranges[i] = { id: i };
+    }
+    applyFindHighlights(ranges, 42);
+    assert.equal(ctorArgCount, 0);
+    assert.equal(registry.get("qingwu-find").items.length, total);
+    assert.deepEqual(registry.get("qingwu-find-active").items, [ranges[42]]);
+  } finally {
+    if (prevCss === undefined) delete globalThis.CSS;
+    else globalThis.CSS = prevCss;
+    if (prevHighlight === undefined) delete globalThis.Highlight;
+    else globalThis.Highlight = prevHighlight;
+  }
 });
