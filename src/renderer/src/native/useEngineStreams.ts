@@ -51,6 +51,56 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
+/** 全局双流共用一个 IPC 监听。打开回执可能晚于首帧，也可能晚于卸载。 */
+function subscribeGlobalStreams(
+  onFrame: (endpoint: string, value: Record<string, unknown>) => void,
+  onOpenError: (endpoint: string, err: unknown) => void,
+  onDisconnect: () => void,
+) {
+  type Subscription = { id?: string; early: DshStreamItem[] };
+  const streams = new Map<string, Subscription>();
+  const receive = (item: DshStreamItem) => {
+    const stream = streams.get(item.endpoint);
+    if (!stream) return;
+    if (!stream.id) stream.early.push(item);
+    else if (item.streamId === stream.id && isRecord(item.value)) {
+      onFrame(item.endpoint, item.value);
+    }
+  };
+  const unsubscribe = qingwu.onDshStreamItem(receive);
+  const offConnection = qingwu.onDshConnectionChanged((connected) => {
+    if (connected) return;
+    // 重连沿用流号，不能把已断开连接的 ready 当作新连接的回执身份。
+    for (const stream of streams.values()) stream.early.length = 0;
+    onDisconnect();
+  });
+  for (const endpoint of ["$events", Endpoints.workspaceFollow] as const) {
+    const stream: Subscription = { early: [] };
+    streams.set(endpoint, stream);
+    void qingwu.dshStreamOpen(endpoint, {}).then(
+      (id) => {
+        if (!streams.has(endpoint)) return qingwu.dshStreamCancel(id);
+        stream.id = id;
+        stream.early.forEach(receive);
+        stream.early.length = 0;
+      },
+      (err) => {
+        if (streams.delete(endpoint)) onOpenError(endpoint, err);
+      },
+    );
+  }
+  return () => {
+    offConnection();
+    unsubscribe();
+    for (const stream of streams.values()) {
+      stream.early.length = 0;
+      if (stream.id) qingwu.dshStreamCancel(stream.id);
+    }
+    streams.clear();
+    onDisconnect();
+  };
+}
+
 /**
  * 把单会话完整投影里的上下文占用与构成补回列表行。
  * 0.2.2 起会话列表摘要剔除了这两个投影（引擎标为不进摘要，官方改为打开会话时
@@ -105,7 +155,13 @@ export function useEngineStreams({
   onSessionRemoved,
   capturePrependAnchor,
 }: EngineStreamsOptions) {
-  const t = useT();
+  // 通知和错误使用最新语言，切换语言不重开订阅或重置会话。
+  const translate = useT();
+  const translateRef = useRef(translate);
+  useEffect(() => {
+    translateRef.current = translate;
+  }, [translate]);
+  const t = useCallback<typeof translate>((...args) => translateRef.current(...args), []);
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   /** 会话列表最新快照：切换会话时据它播种运行态，避免把 sessions 纳入 effect 依赖。 */
   const sessionsRef = useRef<SessionSummary[]>([]);
@@ -177,6 +233,13 @@ export function useEngineStreams({
   const historyGenerationRef = useRef(0);
   const olderRequestRef = useRef<object | null>(null);
   const eventsClientIdRef = useRef<string | null>(null);
+  // 同一请求重连时会被重发，须在通知和排队前同步去重。
+  const pendingIds = useRef(new Set<string>());
+  const removePending = useCallback((eventId: string) => {
+    if (!pendingIds.current.delete(eventId)) return;
+    setApprovals((prev) => prev.filter((a) => a.eventId !== eventId));
+    setQuestions((prev) => prev.filter((q) => q.eventId !== eventId));
+  }, []);
   const refreshTimerRef = useRef<number | undefined>(undefined);
   /** 列表刷新代际：切换会话后旧刷新的响应可能晚到，只允许最新一次写入。 */
   const refreshGenerationRef = useRef(0);
@@ -315,14 +378,6 @@ export function useEngineStreams({
 
   // 全局流：$events（会话增删/状态/审批/问答）+ workspace/follow（项目注册表）
   useEffect(() => {
-    const openStream = (endpoint: "$events" | typeof Endpoints.workspaceFollow) => {
-      void qingwu.dshStreamOpen(endpoint, {}).catch((err) => {
-        setError(t("chat.errors.streamOpenFailed", { endpoint, message: toErrMsg(err) }));
-      });
-    };
-    openStream("$events");
-    openStream(Endpoints.workspaceFollow);
-
     const handleRemoteEvent = (frame: RemoteEventFrame) => {
       if (frame.type === "ready") {
         eventsClientIdRef.current = frame.clientId;
@@ -386,6 +441,9 @@ export function useEngineStreams({
         return;
       }
       if (frame.type === "waterfall") {
+        if (frame.event !== "approval/request" && frame.event !== "user-questions/request") return;
+        if (pendingIds.current.has(frame.eventId)) return;
+        pendingIds.current.add(frame.eventId);
         // agentId 就是归属会话 id（引擎里 Agent id 恒等于 Session id）：待处理项
         // 必须带着它入库，渲染时才能只落在发起请求的那个会话里。
         const sessionId = frame.agentId ?? "";
@@ -404,20 +462,8 @@ export function useEngineStreams({
               sessionId,
             });
           }
-          setApprovals((prev) =>
-            prev.some((a) => a.eventId === frame.eventId)
-              ? prev
-              : [
-                  ...prev,
-                  {
-                    ...request,
-                    eventId: frame.eventId,
-                    clientId: eventsClientIdRef.current ?? "",
-                    sessionId,
-                  },
-                ],
-          );
-        } else if (frame.event === "user-questions/request") {
+          setApprovals((prev) => [...prev, { ...request, eventId: frame.eventId, sessionId }]);
+        } else {
           const request = (frame.request ?? {}) as UserQuestionsRequestPayload;
           const isAppFocused =
             typeof document !== "undefined" && document.hasFocus();
@@ -431,25 +477,12 @@ export function useEngineStreams({
               sessionId,
             });
           }
-          setQuestions((prev) =>
-            prev.some((q) => q.eventId === frame.eventId)
-              ? prev
-              : [
-                  ...prev,
-                  {
-                    ...request,
-                    eventId: frame.eventId,
-                    clientId: eventsClientIdRef.current ?? "",
-                    sessionId,
-                  },
-                ],
-          );
+          setQuestions((prev) => [...prev, { ...request, eventId: frame.eventId, sessionId }]);
         }
         return;
       }
       if (frame.type === "cancel") {
-        setApprovals((prev) => prev.filter((a) => a.eventId !== frame.eventId));
-        setQuestions((prev) => prev.filter((q) => q.eventId !== frame.eventId));
+        removePending(frame.eventId);
       }
     };
 
@@ -480,32 +513,25 @@ export function useEngineStreams({
       }
     };
 
-    const handleStreamItem = ({
-      streamId: _streamId,
-      endpoint,
-      value,
-    }: DshStreamItem) => {
-      if (!isRecord(value)) return;
-      if (
-        value.type === "stream/error" &&
-        endpoint !== Endpoints.sessionFollow
-      ) {
-        const err = value.error as { message?: string } | undefined;
-        if (err?.message) setError(err.message);
-        return;
-      }
-      if (endpoint === "$events") {
-        handleRemoteEvent(value as unknown as RemoteEventFrame);
-      } else if (endpoint === Endpoints.workspaceFollow) {
-        handleWorkspaceFollow(value as unknown as WorkspaceFollowFrame);
-      }
-    };
-
-    const unsubscribe = qingwu.onDshStreamItem(handleStreamItem);
-    return () => {
-      unsubscribe();
-    };
+    return subscribeGlobalStreams(
+      (endpoint, value) => {
+        if (value.type === "stream/error" || value.type === "stream/end") {
+          if (endpoint === "$events") eventsClientIdRef.current = null;
+          const err = value.error as { message?: string } | undefined;
+          if (err?.message) setError(err.message);
+        } else if (endpoint === "$events") {
+          handleRemoteEvent(value as unknown as RemoteEventFrame);
+        } else {
+          handleWorkspaceFollow(value as unknown as WorkspaceFollowFrame);
+        }
+      },
+      (endpoint, err) => {
+        setError(t("chat.errors.streamOpenFailed", { endpoint, message: toErrMsg(err) }));
+      },
+      () => { eventsClientIdRef.current = null; },
+    );
   }, [
+    removePending,
     scheduleRefresh,
     setCurrentId,
     currentIdRef,
@@ -854,9 +880,8 @@ export function useEngineStreams({
     reasoningActive,
     // 待处理决策与事件流客户端
     approvals,
-    setApprovals,
     questions,
-    setQuestions,
+    removePending,
     currentEventsClientId: () => eventsClientIdRef.current,
     // 会话可用命令与技能
     hostCommands,
