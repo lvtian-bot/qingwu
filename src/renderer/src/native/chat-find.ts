@@ -541,6 +541,62 @@ function centerRangeInScrollBox(box: HTMLElement, range: Range): void {
   }
 }
 
+export interface FocusableElementLike {
+  isConnected?: boolean;
+  disabled?: boolean;
+  tagName?: string;
+  closest?: (selector: string) => unknown;
+  focus: (options?: FocusOptions) => void;
+}
+
+const FIND_BAR_SELECTOR = ".native-find-bar";
+
+function isInsideFindBar(el: FocusableElementLike): boolean {
+  return typeof el.closest === "function" && Boolean(el.closest(FIND_BAR_SELECTOR));
+}
+
+function isDocumentRootElement(el: FocusableElementLike): boolean {
+  const tag = el.tagName?.toUpperCase();
+  return tag === "BODY" || tag === "HTML";
+}
+
+/** 打开查找条时记录应恢复的焦点元素；若当前已在查找条内则保留原记录。 */
+export function captureFindReturnFocus<T extends FocusableElementLike>(
+  activeElement: T | null | undefined,
+  currentSaved: T | null,
+): T | null {
+  if (activeElement && isInsideFindBar(activeElement)) {
+    return currentSaved;
+  }
+  if (
+    !activeElement ||
+    isDocumentRootElement(activeElement) ||
+    typeof activeElement.focus !== "function"
+  ) {
+    return null;
+  }
+  return activeElement;
+}
+
+/** 显式关闭查找条时恢复先前焦点，不抢占用户已主动移至其他有效控件的焦点。 */
+export function restoreFindReturnFocus(
+  saved: FocusableElementLike | null,
+  activeElement: FocusableElementLike | null | undefined,
+): boolean {
+  if (!saved || saved.isConnected === false || saved.disabled === true) {
+    return false;
+  }
+  if (
+    activeElement &&
+    !isInsideFindBar(activeElement) &&
+    !isDocumentRootElement(activeElement)
+  ) {
+    return false;
+  }
+  saved.focus({ preventScroll: true });
+  return true;
+}
+
 export function scrollMatchIntoView(container: HTMLElement, range: Range): void {
   const rect = range.getBoundingClientRect();
   if (rect.width === 0 && rect.height === 0) return;

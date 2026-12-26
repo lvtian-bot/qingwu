@@ -31,10 +31,12 @@ import { ChatComposer } from "./ChatComposer";
 import { ChatFindBar } from "./ChatFindBar";
 import {
   applyFindHighlights,
+  captureFindReturnFocus,
   clearFindHighlights,
   collectMatchesInDom,
   extractSeedSelection,
   resolveActiveMatchIndex,
+  restoreFindReturnFocus,
   scrollMatchIntoView,
   stepMatchIndex,
 } from "./chat-find";
@@ -503,6 +505,8 @@ export function NativeApp({
   const messagesContentRef = useRef<HTMLDivElement | null>(null);
   const findInputRef = useRef<HTMLInputElement | null>(null);
   const findRangesRef = useRef<Range[]>([]);
+  const findReturnFocusRef = useRef<HTMLElement | null>(null);
+  const findFocusRafRef = useRef<number | null>(null);
   const [findOpen, setFindOpen] = useState(false);
   const [findQuery, setFindQuery] = useState("");
   const [findMatchesCount, setFindMatchesCount] = useState(0);
@@ -516,18 +520,46 @@ export function NativeApp({
   const canFindInChatRef = useRef(canFindInChat);
   canFindInChatRef.current = canFindInChat;
 
-  const closeFind = useCallback(() => {
-    findRangesRef.current = [];
-    findActiveIndexRef.current = -1;
-    setFindMatchesCount(0);
-    setFindActiveIndex(-1);
-    clearFindHighlights();
-    setFindOpen(false);
-    syncStickBottom();
-  }, [syncStickBottom]);
+  const closeFind = useCallback(
+    (options?: { restoreFocus?: boolean }) => {
+      if (findFocusRafRef.current !== null) {
+        cancelAnimationFrame(findFocusRafRef.current);
+        findFocusRafRef.current = null;
+      }
+      const savedFocus = findReturnFocusRef.current;
+      findReturnFocusRef.current = null;
+      findRangesRef.current = [];
+      findActiveIndexRef.current = -1;
+      setFindMatchesCount(0);
+      setFindActiveIndex(-1);
+      clearFindHighlights();
+      setFindOpen(false);
+      syncStickBottom();
+      if (options?.restoreFocus) {
+        const active =
+          document.activeElement instanceof HTMLElement
+            ? document.activeElement
+            : null;
+        restoreFindReturnFocus(savedFocus, active);
+      }
+    },
+    [syncStickBottom],
+  );
+
+  const handleCloseFindExplicit = useCallback(() => {
+    closeFind({ restoreFocus: true });
+  }, [closeFind]);
 
   const openFind = useCallback(() => {
     if (!canFindInChatRef.current) return;
+    const active =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    findReturnFocusRef.current = captureFindReturnFocus(
+      active,
+      findReturnFocusRef.current,
+    );
     const inputEl = findInputRef.current;
     if (!findOpenRef.current || document.activeElement !== inputEl) {
       const sel = window.getSelection();
@@ -547,7 +579,12 @@ export function NativeApp({
       }
     }
     setFindOpen(true);
-    requestAnimationFrame(() => {
+    if (findFocusRafRef.current !== null) {
+      cancelAnimationFrame(findFocusRafRef.current);
+    }
+    findFocusRafRef.current = requestAnimationFrame(() => {
+      findFocusRafRef.current = null;
+      if (!findOpenRef.current) return;
       findInputRef.current?.focus();
       findInputRef.current?.select();
     });
@@ -652,7 +689,16 @@ export function NativeApp({
     };
   }, [findOpen, findQuery]);
 
-  useEffect(() => () => clearFindHighlights(), []);
+  useEffect(
+    () => () => {
+      if (findFocusRafRef.current !== null) {
+        cancelAnimationFrame(findFocusRafRef.current);
+        findFocusRafRef.current = null;
+      }
+      clearFindHighlights();
+    },
+    [],
+  );
 
   const availableCommands = useMemo(() => {
     return mergeCommands(hostCommands, CLIENT_COMMANDS, skills);
@@ -1063,7 +1109,7 @@ export function NativeApp({
         // 查找条打开时优先关闭查找条，不误触双按 Esc 停止生成
         if (findOpen) {
           e.preventDefault();
-          closeFind();
+          closeFind({ restoreFocus: true });
           lastEscTimeRef.current = 0;
           return;
         }
@@ -1363,7 +1409,7 @@ export function NativeApp({
                 onQueryChange={setFindQuery}
                 onNext={handleFindNext}
                 onPrev={handleFindPrev}
-                onClose={closeFind}
+                onClose={handleCloseFindExplicit}
               />
               <div
                 className="native-messages"

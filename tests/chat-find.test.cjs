@@ -12,6 +12,8 @@ const {
   resolveActiveMatchIndex,
   scrollMatchIntoView,
   applyFindHighlights,
+  captureFindReturnFocus,
+  restoreFindReturnFocus,
   FIND_IGNORE_SELECTOR,
 } = loadTs("src/renderer/src/native/chat-find.ts");
 
@@ -411,4 +413,98 @@ test("applyFindHighlights 逐条添加超大结果集不触发参数展开溢出
     if (prevHighlight === undefined) delete globalThis.Highlight;
     else globalThis.Highlight = prevHighlight;
   }
+});
+
+test("captureFindReturnFocus 正确记录原焦点并在查找条内重复触发时保留原记录", () => {
+  const composer = {
+    tagName: "TEXTAREA",
+    isConnected: true,
+    disabled: false,
+    closest: () => null,
+    focus() {},
+  };
+  const findInput = {
+    tagName: "INPUT",
+    isConnected: true,
+    disabled: false,
+    closest: (sel) => (sel === ".native-find-bar" ? {} : null),
+    focus() {},
+  };
+  const otherBtn = {
+    tagName: "BUTTON",
+    isConnected: true,
+    disabled: false,
+    closest: () => null,
+    focus() {},
+  };
+  const body = {
+    tagName: "BODY",
+    isConnected: true,
+    closest: () => null,
+    focus() {},
+  };
+  const html = {
+    tagName: "HTML",
+    isConnected: true,
+    closest: () => null,
+    focus() {},
+  };
+
+  assert.equal(captureFindReturnFocus(composer, null), composer);
+  assert.equal(captureFindReturnFocus(findInput, composer), composer);
+  assert.equal(captureFindReturnFocus(body, composer), null);
+  assert.equal(captureFindReturnFocus(html, composer), null);
+  assert.equal(captureFindReturnFocus(null, composer), null);
+  assert.equal(captureFindReturnFocus(otherBtn, composer), otherBtn);
+});
+
+test("restoreFindReturnFocus 显式关闭时免滚动恢复原焦点且不抢占其他控件焦点", () => {
+  const makeEl = (overrides = {}) => {
+    const calls = [];
+    return {
+      tagName: "TEXTAREA",
+      isConnected: true,
+      disabled: false,
+      closest: () => null,
+      calls,
+      focus(options) {
+        calls.push(options);
+      },
+      ...overrides,
+    };
+  };
+
+  const composer = makeEl();
+  const findInput = makeEl({
+    tagName: "INPUT",
+    closest: (sel) => (sel === ".native-find-bar" ? {} : null),
+  });
+  const body = makeEl({ tagName: "BODY" });
+  const otherControl = makeEl({ tagName: "BUTTON" });
+
+  // 焦点仍在查找条内时以 preventScroll: true 恢复原焦点
+  assert.equal(restoreFindReturnFocus(composer, findInput), true);
+  assert.deepEqual(composer.calls, [{ preventScroll: true }]);
+
+  // 焦点落在 BODY 上时同样恢复原焦点
+  const composer2 = makeEl();
+  assert.equal(restoreFindReturnFocus(composer2, body), true);
+  assert.deepEqual(composer2.calls, [{ preventScroll: true }]);
+
+  // 原元素已脱离文档或被禁用时不聚焦
+  const detached = makeEl({ isConnected: false });
+  assert.equal(restoreFindReturnFocus(detached, findInput), false);
+  assert.deepEqual(detached.calls, []);
+
+  const disabled = makeEl({ disabled: true });
+  assert.equal(restoreFindReturnFocus(disabled, findInput), false);
+  assert.deepEqual(disabled.calls, []);
+
+  // 无保存元素时不处理
+  assert.equal(restoreFindReturnFocus(null, findInput), false);
+
+  // 当前焦点已主动移至查找条外其他有效控件时不抢焦点
+  const composer3 = makeEl();
+  assert.equal(restoreFindReturnFocus(composer3, otherControl), false);
+  assert.deepEqual(composer3.calls, []);
 });
