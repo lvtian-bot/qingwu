@@ -143,5 +143,6 @@ Agent Loop、工具、模型、沙箱与会话持久化由 dsh 提供，青梧�
 
 ## 4. 版本与发布
 
-- 版本发布按用户级技能 electron-app-release 执行。
+- 版本发布按用户级技能 `app-release` 执行。发布提交使用 `chore: release vX.Y.Z`，由发布工作流生成并回写 `CHANGELOG.md`。
+- 发版前按变更范围核对桌面交互。涉及 DSH 引擎时，覆盖青梧界面、DeepSeek 界面与命令执行，遵守上方人工验证边界。
 - 对外可见的表述（提交主题会进入公开 CHANGELOG 与 GitHub Releases）使用自然产品用语：统一称「界面」或「UI」，不使用「自研界面」「官方界面」「青梧界面」等相对性称呼。
