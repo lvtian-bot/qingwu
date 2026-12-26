@@ -1312,6 +1312,7 @@ export function NativeApp({
           <ScheduleTasksPage
             onExit={() => setScheduleOpen(false)}
             dshConnected={dshConnected}
+            changeCount={streams.scheduleChangeCount}
             sessions={sessions}
             onOpenSession={handleScheduleOpenSession}
             onCreateInChat={() => void handleScheduleCreateInChat()}

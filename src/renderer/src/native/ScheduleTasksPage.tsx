@@ -16,6 +16,7 @@ export interface ScheduleTasksPageProps {
   /** 退出任务视图（Esc）：主内容区切回会话视图，不是覆盖层。 */
   onExit: () => void;
   dshConnected?: boolean;
+  changeCount: number;
   /** 会话列表快照：用于解析任务所属会话标题。 */
   sessions?: SessionSummary[];
   onOpenSession: (sessionId: string) => void;
@@ -137,12 +138,13 @@ const WEEKDAY_KEYS = [1, 2, 3, 4, 5, 6, 7] as const;
 export function ScheduleTasksPage({
   onExit,
   dshConnected,
+  changeCount,
   sessions,
   onOpenSession,
   onCreateInChat,
 }: ScheduleTasksPageProps) {
   const t = useT();
-  const tasks = useScheduleTasks(true, dshConnected);
+  const tasks = useScheduleTasks(changeCount, dshConnected);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [confirmClearEnded, setConfirmClearEnded] = useState(false);
   const [clearingEnded, setClearingEnded] = useState(false);
