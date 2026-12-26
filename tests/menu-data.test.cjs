@@ -20,6 +20,7 @@ test('菜单数据：各菜单项分类与结构完备性（对齐 ChatGPT）', 
   assert.ok(editItems.some((item) => item.id === 'copy' && item.accelerator === 'Ctrl+C'));
   assert.ok(editItems.some((item) => item.id === 'paste' && item.accelerator === 'Ctrl+V'));
   assert.ok(editItems.some((item) => item.id === 'selectAll' && item.accelerator === 'Ctrl+A'));
+  assert.ok(editItems.some((item) => item.id === 'find' && item.accelerator === 'Ctrl+F'));
   assert.ok(editItems.some((item) => item.id === 'settings' && item.accelerator === 'Ctrl+,'));
 
   const viewItems = getMenuItems('view');

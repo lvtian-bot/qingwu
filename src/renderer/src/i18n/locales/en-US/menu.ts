@@ -19,6 +19,7 @@ export const menu: typeof zhMenu = {
     paste: "Paste",
     delete: "Delete",
     selectAll: "Select All",
+    find: "Find",
     settings: "Settings",
   },
   view: {

@@ -10,6 +10,12 @@ export const chat = {
   header: {
     renameHint: "点击重命名",
   },
+  find: {
+    placeholder: "在当前会话中查找…",
+    previous: "上一个 (Shift+Enter)",
+    next: "下一个 (Enter)",
+    close: "关闭 (Esc)",
+  },
   workspace: {
     ungrouped: "未分组",
     select: "选择工作区",

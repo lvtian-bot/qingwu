@@ -18,6 +18,7 @@ export const menu = {
     paste: "粘贴",
     delete: "删除",
     selectAll: "全选",
+    find: "查找",
     settings: "设置",
   },
   view: {

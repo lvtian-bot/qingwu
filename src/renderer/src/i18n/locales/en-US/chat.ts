@@ -11,6 +11,12 @@ export const chat: typeof zhChat = {
   header: {
     renameHint: "Click to rename",
   },
+  find: {
+    placeholder: "Find in conversation…",
+    previous: "Previous (Shift+Enter)",
+    next: "Next (Enter)",
+    close: "Close (Esc)",
+  },
   workspace: {
     ungrouped: "Ungrouped",
     select: "Select workspace",

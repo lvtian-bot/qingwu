@@ -75,6 +75,23 @@ export function useChatScroll() {
     setShowScrollToBottom(false);
   }, []);
 
+  /** 主动脱离贴底跟随（如页内查找跳转到历史命中位置），避免流式输出强行拉回底部。 */
+  const detachFromBottom = useCallback(() => {
+    scrollingToBottomRef.current = false;
+    stickBottomRef.current = false;
+  }, []);
+
+  /** 按当前滚动位置对账贴底状态（未实际离开底部时恢复跟随，避免短对话停滞）。 */
+  const syncStickBottom = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el || initialScrollNeededRef.current) return;
+    const distanceToBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const atBottom = distanceToBottom < 80;
+    scrollingToBottomRef.current = false;
+    stickBottomRef.current = atBottom;
+    setShowScrollToBottom(!atBottom && el.scrollHeight > el.clientHeight + 100);
+  }, []);
+
   /** 「加载更早」翻页前记录视口锚点：前插旧内容后按高度差复位，用户看到的那条消息保持原地。 */
   const capturePrependAnchor = useCallback(() => {
     const el = scrollRef.current;
@@ -93,6 +110,8 @@ export function useChatScroll() {
     handleScroll,
     showScrollToBottom,
     resetForSessionSwitch,
+    detachFromBottom,
+    syncStickBottom,
     capturePrependAnchor,
   };
 }

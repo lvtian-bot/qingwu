@@ -121,6 +121,11 @@ const api: QingwuApi = {
     ipcRenderer.on('titlebar:menu-closed', handler);
     return () => ipcRenderer.removeListener('titlebar:menu-closed', handler);
   },
+  onOpenFind: (listener) => {
+    const handler = () => listener();
+    ipcRenderer.on('qingwu:open-find', handler);
+    return () => ipcRenderer.removeListener('qingwu:open-find', handler);
+  },
   onOpenSettings: (listener) => {
     const handler = () => listener();
     ipcRenderer.on('qingwu:open-settings', handler);

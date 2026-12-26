@@ -13,6 +13,7 @@ import { CONFIG } from "./config";
 import { settings } from "./settings";
 import { WindowStateManager } from "./window-state";
 import { observeWebContents } from "./diagnostics";
+import { attachContextMenu } from "./context-menu";
 
 const TITLE_BAR_HEIGHT = 35;
 
@@ -111,6 +112,7 @@ export class WindowManager {
     });
 
     observeWebContents("主窗口", win.webContents);
+    attachContextMenu(win);
 
     win.on("maximize", () => {
       this.wasMaximized = true;

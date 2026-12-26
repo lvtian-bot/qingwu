@@ -59,6 +59,8 @@ export function getMenuItems(
         { id: "sep-2", label: "", type: "separator" },
         { id: "selectAll", label: "menu.edit.selectAll", accelerator: "Ctrl+A" },
         { id: "sep-3", label: "", type: "separator" },
+        { id: "find", label: "menu.edit.find", accelerator: "Ctrl+F" },
+        { id: "sep-4", label: "", type: "separator" },
         { id: "settings", label: "menu.edit.settings", accelerator: "Ctrl+," },
       ];
 

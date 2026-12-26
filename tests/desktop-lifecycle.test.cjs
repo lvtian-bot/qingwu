@@ -349,6 +349,7 @@ test("菜单目标和焦点指向主窗口界面", () => {
     "./window-state": { WindowStateManager: class {} },
     "./config": { CONFIG: {} },
     "./diagnostics": { observeWebContents() {} },
+    "./context-menu": { attachContextMenu() {} },
   });
   const focused = [];
   const native = {

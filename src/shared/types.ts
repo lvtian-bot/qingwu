@@ -188,6 +188,8 @@ export interface QingwuApi {
   /** 菜单关闭：失焦关闭不抢焦点，显式关闭恢复当前界面焦点。 */
   onMenuClosed: (listener: (reason: "blur" | "explicit") => void) => () => void;
   onFullscreenChanged: (listener: (isFullScreen: boolean) => void) => () => void;
+  /** 菜单动作「查找」：主进程通知界面打开会话页内查找条。 */
+  onOpenFind: (listener: () => void) => () => void;
   /** 菜单动作「设置」：主进程通知界面打开设置页。 */
   onOpenSettings: (listener: () => void) => () => void;
 
